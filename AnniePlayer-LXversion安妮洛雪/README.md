@@ -9,11 +9,11 @@
 [![总下载](https://img.shields.io/github/downloads/Zhou1019-1/AnniePlayer-LXversion/total?label=%E6%80%BB%E4%B8%8B%E8%BD%BD)](https://github.com/Zhou1019-1/AnniePlayer-LXversion/releases)
 [![发布流水线](https://img.shields.io/github/actions/workflow/status/Zhou1019-1/AnniePlayer-LXversion/release.yml?label=%E5%8F%91%E5%B8%83%E6%B5%81%E6%B0%B4%E7%BA%BF)](https://github.com/Zhou1019-1/AnniePlayer-LXversion/actions/workflows/release.yml)
 [![平台](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%2010%2F11%2064--bit-0078d4)](#下载安装)
-[![macOS](https://img.shields.io/badge/macOS-15%2B%20ARM64-000000)](https://github.com/Zhou1019-1/AnniePlayer-LXversion/releases/tag/mac-v1.0.2)
+[![macOS](https://img.shields.io/badge/macOS-15%2B%20ARM64-000000)](https://github.com/Zhou1019-1/AnniePlayer-LXversion/releases/tag/mac-v1.0.3)
 [![引擎](https://img.shields.io/badge/%E5%BC%95%E6%93%8E-.NET%209%20%E7%8B%AC%E7%AB%8B%E8%BF%9B%E7%A8%8B-512bd4)](#annieengine独立音频引擎)
 [![license](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
-**[Windows 下载](https://github.com/Zhou1019-1/AnniePlayer-LXversion/releases/latest) · [macOS 下载](https://github.com/Zhou1019-1/AnniePlayer-LXversion/releases/tag/mac-v1.0.2) · [界面截图](#界面截图) · [核心卖点](#核心卖点) · [更新日志](更新日志.md) · [全功能说明书](#全功能说明书)**
+**[Windows 下载](https://github.com/Zhou1019-1/AnniePlayer-LXversion/releases/latest) · [macOS 下载](https://github.com/Zhou1019-1/AnniePlayer-LXversion/releases/tag/mac-v1.0.3) · [界面截图](#界面截图) · [核心卖点](#核心卖点) · [更新日志](更新日志.md) · [全功能说明书](#全功能说明书)**
 
 无敌章鱼哥出品 · 交流 Q 群 **1023637098**（更多 HiFi 资源群公告获取）
 
@@ -21,7 +21,7 @@
 
 > **Windows 主线 · V5.0.0**：全新从零全功能说明书、Qobuz 封面代理修复、Apple Music 播放与网络稳定性修复已发布。本版为 2026 年最后一次公共版本更新，更多内测功能仅限开发者小范围分享。
 >
-> 🍎 **macOS ARM64 · V1.0.2 已发布**：由社区成员 **numb** 完成原生 Swift + WKWebView / CoreAudio 移植，提供 DMG 与 ZIP 下载；采用独立 `mac-v*` 预发布通道，不影响 Windows 在线更新。
+> 🍎 **macOS V1.0.3 / Lite V1.0.3 已发布**：由社区成员 **numb** 完成原生 Swift + WKWebView / CoreAudio 移植。完整版支持 Apple Silicon（macOS 15+），Lite 支持 Apple Silicon + Intel（macOS 13+）；均提供 DMG / ZIP，采用独立预发布通道，不影响 Windows 在线更新。
 
 ## 核心卖点
 
@@ -45,13 +45,14 @@
 - **在线更新**：V3.3.1 之后的版本支持差量自动更新，打开软件即静默下载、下次启动生效（每次只需下载几 MB）
 - 覆盖安装 / 升级不会丢失曲库、歌单与设置（数据在 `%APPDATA%\annie-player-svlx`）
 
-### macOS（Apple Silicon）
+### macOS（完整版 / Lite）
 
-**[→ 下载 macOS V1.0.2（DMG / ZIP）](https://github.com/Zhou1019-1/AnniePlayer-LXversion/releases/tag/mac-v1.0.2)**（社区成员 **numb** 移植）
+**[→ 下载 macOS 完整版 V1.0.3](https://github.com/Zhou1019-1/AnniePlayer-LXversion/releases/tag/mac-v1.0.3)** · **[→ 下载 macOS Lite V1.0.3](https://github.com/Zhou1019-1/AnniePlayer-LXversion/releases/tag/mac-lite-v1.0.3)**（社区成员 **numb** 移植）
 
-- 系统要求：**macOS 15.0+ · Apple Silicon（ARM64）**；原生 Swift + WKWebView 外壳，AVFoundation / CoreAudio 音频后端
-- 当前提供 DMG 与 ARM64 ZIP；未签名版本首次打开请使用 **「右键 → 打开」** 并按系统提示允许
-- macOS 使用独立 `mac-v*` 预发布通道，不会抢用 Windows 的 `releases/latest` 在线更新入口
+- **完整版**：macOS 15.0+ · Apple Silicon（ARM64），提供完整离线 DMG / ZIP，包含 Apple Music 所需运行时与虚拟机镜像
+- **Lite**：macOS 13.0+ · Apple Silicon + Intel（Universal），保留本地曲库与洛雪五平台在线音乐，不含 Apple Music / 虚拟机
+- 采用原生 Swift + WKWebView 外壳、AVFoundation / CoreAudio 音频后端；未签名版本首次打开请使用 **「右键 → 打开」** 并按系统提示允许
+- macOS 使用独立 `mac-v*` / `mac-lite-v*` 预发布通道，不会抢用 Windows 的 `releases/latest` 在线更新入口
 - 功能清单、构建方法与已知限制见 [macOS 版说明](macos/README.md)；当前 QQ 音乐搜索可用，播放仍受后端风控限制
 
 ## 界面截图
@@ -238,7 +239,7 @@ FLAC 24/96
 
 ## 项目状态
 
-当前版本：**Windows V5.0.0 / macOS V1.0.2（ARM64）**
+当前版本：**Windows V5.0.0 / macOS V1.0.3（ARM64）/ macOS Lite V1.0.3（Universal）**
 
 > 📢 Windows 主线目前以重大问题修复和小幅体验打磨为主；macOS 版由社区成员 **numb** 维护，使用独立 `mac-v*` 发版线（见 `macos/` 目录）。
 
@@ -259,7 +260,7 @@ FLAC 24/96
 - [x] am.js UI 层拆分（2448 行单 IIFE → 核心数据/在线音乐/歌词/界面构建/状态刷新 5 片，内部模块桥接，切片拼接与原稿逐字节一致 + 引用审计 + 沙箱烟测三重校验，零行为变更）
 - [x] Apple Music 音源（实验性）：登录自己的 Apple 账号，ALAC 流式 / AAC 缓冲双档播放、五档下载全套标签、播放加载进度卡（V4.6.0）
 - [x] 社区协作：秋野奈四批 PR（可拖分栏 / SVG 图标 / 拖动保护 / 内存优化 / 歌词折行 / 待播插队 / 随机可见化等数十项）全部评审合入
-- [x] macOS ARM64 版（社区成员 numb）：原生 Swift + WKWebView / CoreAudio，V1.0.2 已发布 DMG / ZIP，独立 `mac-v*` 发版线
+- [x] macOS 完整版 / Lite（社区成员 numb）：原生 Swift + WKWebView / CoreAudio，V1.0.3 已发布 DMG / ZIP；完整版支持 ARM64，Lite 支持 Apple Silicon + Intel，采用独立预发布线
 
 **进行中**
 
@@ -466,8 +467,10 @@ V4 起项目重点从「实现更多功能」转向：音频链路正确性（�
 - **反馈时应该提供什么**：说明版本号、Windows 版本、主题、平台、具体操作步骤、是否必现、预期/实际结果，并附脱敏后的诊断摘要。网络问题同时说明系统代理是否开启，音频问题附输出设备/DAC 和播放链路状态；不要只发“不能用”或真实账号。
 - **交流与公共版本**：可通过应用内更新与关于进入 GitHub 或加入公开交流群反馈。V5.0.0 是 2026 年最后一次公共版本更新；更多内测功能仅限开发者小范围分享，不公开提供内测下载地址、账号或测试凭据。
 
-### 第十二章 · V5.0.0 更新与公告
+### 第十二章 · V5.0.1 更新与公告
 
+- **V5.0.1 国内音源兼容**：修复 ikun v3 等部分洛雪音源返回占位试听直链的问题：音源沙箱客户端标识改为 any-listen，并为普通第三方源补最小 document/navigator 环境。测试 ikun 时请重新获取服务端最新 v3 脚本，旧 v2 的密钥版本已被服务端拒绝；本修复不修改音源脚本或授权校验。
+- **V5.0.1 播放降级与下载边界**：平台音质清单没有列出 MP3 时，播放仍会依次尝试 320k/128k，避免无损失败后直接报获取失败。下载锁定音质的行为不变，不会因为这个播放兜底而静默降档。
 - **2026 年最后一次公共版本更新**：V5.0.0 是 2026 年最后一次公共版本更新。更多内测功能仅限开发者小范围分享，不代表项目数据或现有功能会被清空；请保存好本版安装包、说明书和个人备份。感谢每一位用户的反馈与陪伴。
 - **全新从零说明书**：应用内使用说明、README 全功能章节、离线 Markdown 与 DOCX 已统一重写：从首次启动讲到国内音源、下载、在线伪本地歌单、平台收藏、Qobuz、Apple Music、本地曲库、歌词、音频输出和故障排查。
 - **Qobuz 修复**：下载封面抓取和通用在线播放封面改用 Electron net.fetch，跟随系统代理，解决封面超时及下载无内嵌封面的实际问题。封面仍取决于平台资源和网络可达性。

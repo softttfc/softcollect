@@ -118,9 +118,13 @@
 ## 三、流媒体（在线音乐）— ✅数据契约已摸清（2026-10-04）
 
 ### 音源沙箱契约（sources-worker.js）
-- ✅已验证（2026-10-21 V6 导入事故）：音源脚本必须**同步**注册 `lx.on('request', handler)`——worker `vm.runInContext` 返回后立即检查 `state.requestHandler`（sources-worker.js:146-149），异步（如 `await` 后再注册）会被判「音源脚本未注册请求处理器」**拒绝导入**。宿主锁/初始化校验只能放请求处理器内做（懒校验 + 缓存），不能放在注册前。`lx.send('inited', …)` 同理需同步。
+- ✅已修正（2026-10-31 核读，替代 2026-10-21“只能同步注册”的旧记录）：当前 `sources-worker.js:145-150` 的 `loadRuntime` 在 `vm.runInContext` 后会轮询最多 2s，允许脚本在心跳等异步初始化完成后再注册 `lx.on('request', handler)` / `lx.send('inited', …)`；超过 2s 仍未注册才拒绝。异步等待不能超过这 2s。
+- ✅已验证（2026-12-02，ikun 洛雪自定义源）：第三方源会用 `typeof document/navigator` 做环境指纹，Node vm 缺这两个浏览器全局会让 `/lx/url` 明文 `envFlags` 从 Chromium 的 16 变成 18；仅对无安妮标识块的第三方源补最小 `document: {}`、`navigator: {}` 后，URL 阶段 `envFlags` 回到 16。初始化阶段还可能因 `Error.stack` 含 `node:vm` 帧多出 bit32，但不影响 `/lx/url` 阶段；未全局改写 Error.stack，避免破坏所有第三方源的堆栈诊断。
+
+- ✅已合并（2026-12-03，电狗 PR #29，merge commit `9f1bec7`）：Windows `sources-worker.js` 与 macOS `lx-sandbox.js` 的 `lx.env` 均由 `desktop` 改为 `any-listen`。ikun v3 在 desktop/mobile 分支依赖官方客户端渲染环境，Node vm 中静默失败后回落占位音频；any-listen 走通用纯 JS 路径。作者以生产 worker 实测 v3 返回真实歌曲 URL；本地独立验证第三方源不注入 `__annieHs`、独家源 `/heartbeat` 仍通过。旧 v2 脚本当前会被服务端以密钥版本过期拒绝，不能用于复测 v3 结果。
 
 ### 音质校验与降级（lxsdk.js songUrl）
+- ✅已合并（2026-12-03，PR #29）：`qualityCandidates()` 的播放降级链始终保留 320k/128k，无损档仍按 `meta.types` 过滤；修复 tx 元数据只列无损时 Hi-Res/FLAC 失败后无 MP3 可降级。`lockType` 调用仍 `.slice(0, 1)`，下载锁档不变。本地音质矩阵 7/7 通过。
 - **双重校验**（lxsdk.js:294-304）：① 身份校验 `verifyUrlIdentity`（tx 按 URL 里的 songmid 比对，防聚合音源按歌名搜索张冠李戴）；② 格式校验 `verifyUrlFormat`（请求无损却返回 m4a/mp3 判该档失败，**身份对但格式不对时 break 直接落下一档**，不再试其他音源）。降级后徽标显示实际档位+真实容器（如「安妮音源·极高 320k · M4A」），状态栏附降级提示。
 - ✅已验证（2026-10-21 实测）：玉宁熙 tx 后端对 type 参数不敏感，128k/320k/flac/flac24bit 全返回同一 C400 .m4a（AAC 320k）→ **tx 链要无损必被格式校验打回降级**；vkeys 免费层全档位只给 RS02 试听流；真 FLAC 走 wy 链（笒鬼鬼 / GD Studio br=999）。
 - ✅已验证（2026-10-21）：**tx 真无损唯一通道 = 长青SVIP中继**（`http://175.27.166.236/kgqq1/qq.php?type=mp3&id={songmid}&level=standard|exhigh|lossless`，提取自长青SVIP音源 v1.2.0，服务端 VIP 凭证池，302 到酷我 CDN；lossless 实测 41MB fLaC 头真无损）。已接入 V6（TX_SVIP_RELAY）：无损档排最前（玉宁熙假成功会截胡），有损档排玉宁熙后。中继 URL 无扩展名 → verifyUrlFormat 走 HEAD 探测 Content-Type 放行；身份校验 txUrlMid 不匹配代理 URL 自动放行。**注意：第三方公众号运营服务，随时可能停用**；玉宁熙官方支持用户自填免费 key（api-v2.yuafeng.cn 注册）解决「音质对不上」，未接入（待需求）。
@@ -129,6 +133,9 @@
 - ✅已验证（2026-10-29，安妮独家音源 v5）：其 QQ `flac24bit/hires` 虽都映射 `level=lossless`（v5.js:18-24），但 F000 并不等于 16bit——ffprobe 实测「晴天」24bit/44.1kHz、「最伟大的作品」「如愿」「愿与愁」均 24bit/48kHz，且歌曲身份正确。故 v5 的 `lossless` 通道当前能拿到真 24bit，且避开 v7max 使用的故障 `hires/RS01` 通道；但不保证每首都有 24bit，也不代表 96/192kHz。
 - ✅已验证（2026-10-29）：普通版源码 `source_work/章鱼音源-普通版-v6.js` 的 QQ 首选后端 `flac24bit` 已照 v5 改为 `lossless`，重新混淆产物版本 `7.0.1-max`；实测请求 body 从 `level=hires` 变为 `level=lossless`，返回正确 F000。特供版也已同步 `flac24bit/hires→lossless` 并生成 `7.0.1-max`。**曾尝试在 am-stream.js 用「tx 有 flac 即显示 flac24bit」补 size_hires 缺字段，导致所有 QQ FLAC 误标 Hi-Res，已当日撤回**；正确做法必须按实际位深探测/缓存，不能由容器格式推断 24bit。
 - ✅已验证（2026-10-29）：安妮 v6 的长青 SVIP 中继当前对「晴天」返回 `F000000bYDlc2XxKLs`（期望 mediaMid `003Qui1q2u1Zho`），属于错歌。用户随后明确要求完整照搬安妮 V6+V5，不做自行裁剪：普通版/特供版 `7.0.2-max` 均已把 `TX_SVIP_RELAY` 本体置于 QQ 无损档首选、海棠 lossless 置兜底；实测普通版 flac24bit 首请求确为中继并返回其 302 CDN 地址。此实现与 V6 一样依赖中继当前返回质量，错歌/失效属于上游现状。
+- ✅特供 `7.0.3-max` 稳定性整改（2026-10-31，用户最新限定：只可修改特供音源，安妮软件不改）：`source_work/章鱼音源-安妮优化特供版-v7max.js:4,13`。v7.0.2 的高音质 `Promise.any` 同时请求全部后端并采用首个 fulfilled 结果，会放大上游压力并让错歌/弱线路抢答；签名 URL 还缓存 6h，失败后内部降档并按原档缓存，易造成过期 URL、音质错标和下载锁档冲突。现仅特供脚本改为：`RACE_APIS=false` 顺序取址；`ENABLE_CACHE=false` 禁用旧 URL 缓存（inflight 同曲并发去重保留）；`handleMusicUrl` 只请求原始 `type`，不再内部降档；QQ 顺序调整为 `haitang → vkeys → TX_SVIP_RELAY`，已知错歌中继只作最后兜底。普通版未改。
+  - Mock 已验证：QQ 首选稳定线路、高音质不并发、重复取址重新请求、所有后端失败只请求原档并报错；全量语法 173 文件 0 失败。真实上游改善需重新导入该脚本后观察，第三方中继/接口自身波动不归为软件 bug。
+- 🔍软件侧边界经验（只记录、不施工）：宿主单次脚本任务超时 15s（`sources.js:52,431`），脚本单请求超时 10s 且可顺序尝试多个后端，尾部请求可能被宿主提前截断；宿主异步注册等待 2s（`sources-worker.js:146`）而特供心跳自身超时 5s；两侧超时都不会真正取消脚本内已开始的上游请求。它们是潜在延迟放大因素，未认定为本次根因；用户明确不为特供音源修改安妮软件。
 - ✅已修正（2026-10-30，推翻此前“官方无 size_hires 也可开放 Hi-Res 尝试”的下载策略）：V6/V5 返回 24bit F000 只能证明第三方流是 24bit 容器，不能证明 QQ 官方提供 Hi-Res。批量核对《唯一》《恋人》《天下》等截图 10 首，官方 `size_hires` 全为 0，但 `hasDlQuality()` 的「tx 有 flac 即开放 flac24bit」兜底把任务统一按 Hi-Res 请求，部分音源随后返回 24bit/44.1 或 24bit/48 文件。现该兜底已删除：下载严格按官方详情补全后的 `types` 出档/批量选档；详情无 Hi-Res 或查询失败均保守不开放。在线播放的引擎实测格式回显不受影响。
 - ✅已修复（2026-10-29）：在线播放截图一直只显示 FLAC 的根因是 `am-render.js` 旧逻辑只对本地曲消费引擎 `format` 事件，流媒体徽标只看搜索元数据；主进程 `qualityCandidates()` 实际始终先请求所选档。现流媒体也消费引擎真实 `codec/bitDepth/requestedRate`，`AM.updateStreamActualQuality()` 把当前行徽标更新为实测 Hi-Res/FLAC，播放器/OSD 显示真实位深采样率，不再猜 QQ 的 size_hires。
 - ✅已修复并实测（2026-10-29）：下载真实格式链为 `analyzer.probeCodec`（FLAC 必须读 `bits_per_raw_sample`，再回退 `bits_per_sample`）→ `streaming.probeDownloadedFile/download` → dlManager 任务 `actualCodec/actualBitDepth/actualSampleRate/actualQuality` 持久化与 `dl:event` → am-download/am-stream 徽标。仅位深≥24bit（或 DSD 1bit）/采样率>48kHz 的无损才标 Hi-Res；普通 16bit FLAC 不升级。同名跳过也探测成品；旧已完成任务由 dlManager 启动时逐个后台回填，无需重下。「加州旅馆」本地文件经新 probeCodec 实测返回 `flac/24bit/96000Hz`；check-syntax 173 文件 0 失败。
@@ -147,6 +154,13 @@
 - **取播放地址**：先 `mine.streamSongUrl({provider, quality, song})` → `{playable, url, headers, quality, format, downgraded, level, requestedType, message}`（streaming.js:355）。URL 有时效，现取现播。
 - **上下曲**：`window.annieStream.playNext() / playPrev(positionSec)`（streaming.js:430-458）。队列是 `streamState.results`（streaming.js 模块内）+ `streamState.index`；自然结束由 player.js 调 `annieStream.playNext()`。⚠️ 这套是 streaming.js 的搜索页队列；AM 在线歌单（spl:）有自己一套（nextStream/prevStream 在 am-stream.js，队列存 `state._playList`）。
 - **播放中状态**：`state.currentStream` 为真即流媒体播放中；`state.currentPath`=URL；切歌清除 seek 保护、取消本地切歌合并（streaming.js:332-334）。
+
+### 诊断包与「国内流媒体没法用」工单（2026-11-06 ✅已验证）
+- **诊断包不采集流媒体现场**：`main.js:1650-1666` 的导出差集只有 info/devices/settings/引擎日志/三类错误日志，**没有音源注册表、没有取址失败原因、没有网络请求记录**。所以「能搜不能播」类用户包天生无法实锤，必须补采三条：①现象（搜得到点播失败 / 搜索空 / 面板报错）；②状态栏原文；③音源管理页脚本名+版本+启用状态（或 `%APPDATA%\安妮播放器融合版\stream-sources.json` 的 name/version/enabled）。
+- **画面文案可反推故障层**：`am-stream.js:139` 显示「<歌名>：<音质> 获取失败：…」= 取址失败（音源/平台侧，源头在 `lxsdk.js:418`）；`am-stream.js:156` 显示「<歌名>：播放失败，…」= 引擎拒收流地址（`window.__annieLastStreamError`）；`sources.js:387` 抛「没有已启用的音源」= 音源未导入/未启用。
+- **无音源时的真实兜底只有洛雪老测试接口**：`lxsdk.js:369-401` 先逐个尝试已启用音源 → 全失败后 `tryTempProxy`（`lxsdk.js:403`）请求 `http://ts.tempmusics.tk/url/<provider>/<id>/<type>`（`lxsdk.js:133`）。该公共测试服务年久失修，其失败被 `catch {}` 静默吞掉，最终只剩一句「<音质> 获取失败」（`lxsdk.js:418`，lastErr 可能为 null）。**因此「未导入音源」的用户会表现为：搜索正常（内置平台搜索），点播全平台失败**——这是群内最常见的「国内流媒体没法用」形态，不是播放引擎故障。
+- **音源必须用户自导入**：`package.json:98-135` 的 extraResources 不含任何音源脚本；注册表/脚本在 `userData/stream-sources.json` + `userData/stream-sources/<id>.js`（`sources.js:237-241`）。搬移安装目录或换机不会带走音源。
+- 良性残留：`settings.json` 的 `backend` 设备 GUID 与 `devices.json` 当前设备不一致（换驱动/换机后常见），`player.js:1179` 自动回写 `'wasapi'` 自愈，与取址无关，勿误判为流媒体故障。
 
 ### 歌词/封面缓存
 - 歌词：`mine.streamLyric({provider, song})` → `{lrc, tlyric}`（tlyric 译文轨，wy/tx/kg 源自带）。缓存按 `state.currentPath`（即 URL）键控：`window.__annieStreamLrcByPath[path]=lrc`、`__annieStreamTlyByPath[path]=tlyric`（streaming.js:400-406），并广播 `annie-stream-lyric` CustomEvent。
@@ -535,5 +549,65 @@
 - **现象链**：V4.6.4 用户 XMOS USB Audio 2.0 ST 3059 在 22:42:46.968 以 float32/44.1kHz 成功 Init，22:42:48.975 首轮 2 秒探活报 `No device is connected to the PC`，22:42:49.077 自动暂停并切 MOONDROP。导出时（24 秒后）devices.json 仍同时枚举 XMOS WASAPI 活动端点与 ASIO 驱动，故高置信度为误判而非真拔出；engineAlive=true、restartCount=0，主/渲染错误日志空。
 - **代码根因**：`Outputs.cs:785-829` 播放中每 2 秒在 STA 上额外 `new AsioOut(_driverName)` 探活；当前播放器已独占该驱动，XMOS 对第二实例也返回 not connected。`reallyGone` 仅按错误文本判断（:821-824），把第二实例独占冲突误当物理拔出。此前「ASE_NotPresent=独占、not connected=真拔出」只是另一驱动个案，不能泛化到 XMOS。
 - **后续修复约束**：不能再用单次第二实例错误文本独立判拔出；至少结合 WASAPI 活动端点消失/当前播放实例真实失败等第二信号。保留 `Engine.Playback.cs:772-786` 自动回退与断点续播，只收窄故障判据。用户临时绕法=改用 XMOS WASAPI。结论存档 `diagnostic_conclusion/DIAG-20261029-2243_红叶抄(79152)_ASIO探活误判拔出.txt`。
+
+## 十八、AnnieEngine 引擎架构全景（2026-11-08 全量精读 ✅，供技术解析文档复用）
+
+### 进程与协议
+- **进程模型**：.NET 9 自包含单文件 ~69MB，`Program.cs` 入口——stdout/stderr 统一 UTF-8 无 BOM（:9），崩溃双钩（UnhandledException + UnobservedTaskException）落盘 `%LocalAppData%\annie-player-svlx\engine-crash.log`（:12-27），父进程关 stdin → 引擎自动退出（:36）。
+- **协议**：行分隔 JSON-RPC over stdio（`Rpc.cs`）——请求 `{id,method,params}` / 响应 `{id,ok,result|error}` / 事件 `{event,data}`；stdout 只承载协议帧，日志全走 stderr；写帧有 `_writeLock` 序列化（:91-99）。
+- **RPC 全集**（`Engine.cs:95-185` 分发表）：engine.info / devices.list / devices.select / probe / play / play.crossfade / pause / resume / stop / seek / volume.set / eq.set / peq.set / channel.set / vst.scan~vst.closeEditor（13 个）/ dsd.setMode / buffer.set / dsp.set / loud.set / crossfade.set / gapless.set / resample.set / test.decode（CI 无设备拉全链）/ asio.panel / stats / shutdown。
+- **工具链**：`Tools.cs:19-61` 解析顺序 MINEENGINE_FFMPEG 环境变量 → exe 同级 tools/ → exe 上一级 tools/ → PATH。
+
+### 解码管道（Decode.cs）
+- **FfmpegPcmStream**：ffmpeg 子进程 `-f f32le -acodec pcm_f32le pipe:1` 全速解码 → 64KB 块进 `BlockingCollection` 背压队列，默认容量 ≈4 秒（:51）；`preload` 整轨预载上限 512MB（Engine.Playback.cs:127-130）。
+- **网络流加固**：`-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -rw_timeout 15s` + 自定义 HTTP 头透传（:53-61）；stderr 逐行读 + 尾部 8KB 环形截断防内存膨胀（V4.6.4，:86-98）。
+- **探测**：ffprobe JSON，FLAC/ALAC 位深读 `bits_per_raw_sample`（bits_per_sample 恒 0 的 ffprobe 局限，:212-224）；URL 允许一次 800ms 后重试（:157-165）；**先 Kill 再读**防孤儿泄漏，本地 10s/网络 20s 超时（:189-193）；退出码非 0/空 JSON 转带 stderr 的可读错误（V4.6 修 KeyNotFound 掩盖真因）。
+- **探测缓存**：URL→TrackInfo，TTL 10min、上限 64 条（Engine.cs:49-51），流媒体切歌 3~5s→~1s。
+
+### 播放状态机（Engine.Playback.cs）
+- **并发防护**：`_playGeneration` 代际计数（每次 Play/Stop 递增，旧请求各处检查点直接退出）+ `_playGate` 设备关键区串行化（:62）。
+- **打开序列**：DSD 分支判定（:69-73）→ OpenWithRetry 6 次×600ms 扛设备释放延迟（:77-93）→ 彻底失败自动回退 WASAPI 共享默认输出（:99-108）→ 通道数非常规时回退 2ch（:118-123）→ 原生率失败按后端返回 needRate 走 ffmpeg 重采样（最多 2 轮）。
+- **重采样语义（V5.0.0 诊断核实 ✅）**：`resampleHq` 只是实际回退重采样时的质量档，**不是强制统一采样率**；设备接受源码率时直通，只有后端返回 `needRate` 才把目标率传给 ffmpeg（Engine.Playback.cs:156-182,243-246；Decode.cs:64-68）。WASAPI 共享由 Windows 混音器转换，后端 `Resampled=false`（Outputs.cs:539-552）。`crossfade 格式不匹配` 只是跨采样率/声道时回退普通 Play（Engine.Playback.cs:432-435），不能据此判定重采样失效；诊断需补 stats/format 的 requestedRate、outputRate、resampled、exclusive。**空格案补记（已恢复 ✅）**：共享 48kHz 下 44.1kHz 沙沙、48kHz 正常是实际声音异常，不能按“设计如此”结案；用户将独占“打开再关”强制 `devices.select` + 停流重播后明确反馈“搞定了”，最新链路欠载 0、解码失败否。更像 WASAPI/驱动输出流临时状态异常，未改重采样代码；复发先强制重建输出并记录采样率/设备切换序列，MixFormat 引擎对齐仅作备选实验。
+- **预缓冲**（PrebufferAndStart :251-268）：普通起播 max(本地 0.3s / URL 1.5s, bufferMs×2)，quickStart（seek/切歌回退）本地 0.15s / URL 0.5s，上限 8s；攒不够不开声（防起播碎裂爆音）。
+- **暂停/恢复**：先 60ms 淡出（锁外等待防死锁）再 SafeStop 保句柄（Pause :520-552）；Resume 120ms 节流防连点竞争（:554-578）；起播/seek 强制 80ms 从零淡入（BeginFadeIn，Outputs.cs:165-174）。
+- **seek**：复用 knownInfo 跳过探测 + 复用 10min 内最终 CDN URL（`finalUrlPath` 归属校验防串歌，:590-613）；3xx 链手动跟随（HEAD 失败回退 GET Range 0-0，:636-674）。
+- **设备故障自愈**：后端 PlaybackStopped/ASIO 探活置 outputFault → 10Hz TickPosition 消费 → 自动 SelectBackend 到 WASAPI 共享默认 + `output-fault` 事件带 switchedTo（:726-788，V4.6.4）。
+
+### DSP 链（Outputs.cs PcmFloatSource.Read :242-347，严格顺序）
+**VST3 → 15 段图示 EQ → 参量 EQ(≤12 段) → 声道矩阵 → 总增益(音量×响度×前级，含淡变插值) → NaN 隔离 → tanh 软限幅 → 分声道计量/频谱采样**
+- **EQ**（Eq.cs）：RBJ peaking biquad×15，32Hz~16kHz 按 2/3 倍频程，Q=1.41，±12dB；系数快照 volatile 整体替换（音频线程无锁）；奈奎斯特保护 ≥0.45×rate 置全通（:51-57）；NaN 清状态输出静音；段间不硬削波仅 ±4 钳位（削波防护上移）。
+- **PEQ**（Peq.cs）：同款 biquad，≤12 段自由 f(20-20k)/g(±24dB)/Q(0.3-12)，在图示 EQ 之后。
+- **声道矩阵**（Engine.Dsp.cs:86-101）：2×2，stereo/swap/mono/invertL/invertR + balance ±1，恒等时置 null 省乘法。
+- **防削波双保险**：autoPreamp=10^(-max正增益/20)（EQ+PEQ 合并计，eq.set/peq.set 即时重算 V4.4.5）+ tanh 软限幅（|v|>1 平滑压缩）；NaN 样本直接置 0（V4.6.4）。
+- **计量/频谱**：4096 帧窗口分声道 RMS/Peak → level 事件；VizRing 2048 环（单写者可撕裂）→ VizFft 1024 点 Hann radix-2 FFT → 32 对数频带 40Hz~16kHz、-55dB 归一、快升慢降 ×0.72（VizFft.cs），10Hz 随 position 事件发出。
+
+### 交叉淡入 / 无缝（Mixer.cs + Engine.Playback.cs）
+- CrossfadeMixer 双槽 float 域线性混音，设备流全程不关；`FadeTo` 保底 30ms 微淡变消除 gapless 硬切咔哒（:52）。
+- 格式不匹配（采样率/声道）回退快速普通 Play（:432-436）；URL 切歌先攒 0.5s 预缓冲再 FadeTo，等待期旧曲继续（V4.4.3 修切歌爆音 :475-484）；自然结束且 crossfade/gapless 开启时设备保持打开待命（:822）。
+- 旧源延迟 crossfadeSec+1.5s 后释放（淡出期间仍在被读）。
+
+### 输出后端（Outputs.cs）
+- **WASAPI**（WasapiExclusiveBackend）：独占默认，原生率按 24/16/32bit(float) 优先级；全拒则按 FallbackRates {384k,352.8k,192k,176.4k,96k,88.2k,48k,44.1k} 找候选率交引擎重采样（:446）；共享模式系统混音器直开。DEVICE_IN_USE 重试 3×350ms；DEVICE_INVALIDATED → RefreshDevice 按 ID 重枚举（V4.3.10 Diretta 网桥场景）；缓冲 clamp 50-500ms。
+- **SafeStop**（:652-677）：快速路径已停直放；否则 Task.Run Stop + 1.5s 超时，超时后台 Dispose 兜底（防 RPC 线程被僵尸 WasapiOut 永久阻塞/独占锁泄漏拖垮 audiodg）。
+- **ASIO**（AsioBackend）：全操作经 AsioSta 常驻 STA 线程（COM 单元要求，:707-747）；ProbeAndAlignRate 先对齐驱动采样率，回退表含 768k/705.6k；float32 优先失败回退 int16；探测返回 0 且请求率 >192k 时不硬开，先对齐 ≤192k 常用率（V4.4.5 白噪修复 :908-928）。
+- **ASIO 探活**：播放中每 2s 用「构造 AsioOut 不 Init」探测——"No device is connected"=真拔出，ASE_NotPresent=自己被独占（良性）；⚠️ XMOS 驱动对第二实例也报 not connected 有误判案例（见十七条）。
+- **设备热插拔**：DeviceChangeWatcher 每 2s 设备 ID+状态快照比对，变了发 `devices.changed`（只通知不切换，:1033-1062）。
+
+### DSD 三模式（Engine.Playback.cs + Dop.cs + AsioDsd.cs）
+- **pcm**（默认）：ffmpeg DSF 解码直出 float PCM；V4.4.5 起 rate>176400 统一钳 176.4kHz 重采样（防驱动假成功白噪，:146-154），format 事件如实报 dsdMode:"pcm"。
+- **dop**：仅 WASAPI 独占；DsfReader 解析 DSF（DSD/fmt/data 三块、声道分块交错，Dop.cs:30-63）→ DopSource 封装 0x05/0xFA 交替标记 + 16bit DSD 进 24bit 字（DSD 位率/16 = 176.4k@DSD64）；逐设备 `SupportsDop` 实测（ProbeDopSafe，设备忙会误报不支持需看日志区分）。
+- **native**：仅 ASIO；AsioNativeDsdOutput 走 ASIO SDK 2.3 Sony DSD Support——future(kAsioCanDoIoFormat/kAsioSetIoFormat) → SetSampleRate(DSD 位率) → GetChannelInfo 判 LSB1(32)/MSB1(33，按位翻转表) → CreateBuffers；**RT 回调只 memcpy**，供数线程预读进每声道队列（上限 24 块）；静音花纹 0x69/0x96（填 0=满幅直流烧喇叭）；仅立体声 DSF；DFF 不支持回退 PCM。
+- **判定字段**：stats.dsdNativeActive 区分 Native 与 DoP（dopActive 两者都为 true）。
+
+### VST3 宿主（Vst.cs / Engine.Vst.cs / VstEditor.cs / Outputs.cs:247-308）
+- 槽位（模块+配置）与实例分离：**每个 PcmFloatSource 私有实例链**（crossfade 双源并行无竞争）；源退役时状态收编回槽位（SavedState 跨源恢复）。
+- 安全护栏：处理异常 → 回滚干声 + Broken 自动旁通；性能护栏——块处理耗时 EMA 超块时长 65% 连续 8 次 → 自动旁通 + 5s 冷却；VstBusy 忙计数归零才允许拆链释放（防用后即焚 0xC0000374）；20ms 湿声斜坡启停防咔哒。
+- 原生编辑器同时只开一个；EditorAttached 的实例转 Orphaned 延迟释放。
+
+### 主进程客户端（annie/main/engineClient.js）
+- spawn stdio 三 pipe + readline 按行解析；stderr 环形 32KB；call() 默认 15s 超时。
+- **崩溃守护**：指数退避重启 1s→8s 上限 6 次 → crashStorm 熔断（手动操作可复位）；60s 无崩 reset 计数；重启后 onRestart 回调恢复播放。
+- **启动故障分类**（classifyStartupFailure :16-23）：0x80008096=dotnet-runtime-missing / 0x80008083=hostfxr-missing → `_manualRetryRequired` 阻断重启循环，广播 engine-startup-failure。
+- 事件广播 `engine-event` 到全部窗口（eventFilter 可分流）；stop() 先发 shutdown RPC 1.5s 后 kill。
 
 > **维护提醒**：每次阅览代码发现新事实，顺手追加到对应分区；分区不够用就新加。「🔍待验证」项落实后改「✅」并补行号。本文件随仓库走 git，别提交到杂物目录。

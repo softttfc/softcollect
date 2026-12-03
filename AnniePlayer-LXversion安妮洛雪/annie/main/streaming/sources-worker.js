@@ -104,7 +104,7 @@ function createSandbox(sourceId, scriptInfo, identity) {
 
   const lxApi = {
     EVENT_NAMES,
-    env: 'desktop',
+    env: 'any-listen',
     version: '2.0.0',
     currentScriptInfo: scriptInfo,
     /* V4.6：安妮播放器指纹——音源验证宿主身份用（洛雪无此字段） */
@@ -163,6 +163,11 @@ function createSandbox(sourceId, scriptInfo, identity) {
     module: undefined,
     exports: undefined,
   };
+  // 洛雪自定义音源运行在 Chromium 隐藏窗口；仅给第三方源补最小浏览器全局，避免脚本用 typeof 探测时误判 Node vm。
+  if (!identity) {
+    sandbox.document = {};
+    sandbox.navigator = {};
+  }
   sandbox.globalThis = sandbox;
   return { sandbox, state };
 }

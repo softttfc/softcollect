@@ -78,7 +78,7 @@ export function createSandbox() {
         try { h(data); } catch (e) { console.error('[lx-sandbox] send 处理出错', e); }
       }
     },
-    env: 'desktop',
+    env: 'any-listen',
     version: '2.0.0',
     utils: { buffer: bufferUtils },
     currentScriptInfo: {},

@@ -99,7 +99,10 @@ function qualityCandidates(quality, meta) {
   const downChain = QUALITY_ORDER.slice(startIdx);
   if (downChain.length <= 1) return downChain;
   const avail = new Set((meta.types || []).map((t) => t.type));
-  const rest = downChain.slice(1).filter((t) => !avail.size || avail.has(t));
+  // 降级档过滤要留后路：平台元数据不可靠（实测 tx 只列 flac/hires，不列 320k/128k，
+  // 但音源对 tx 只有 mp3 骨可用）。若把 320k/128k 过滤掉，整条降级链会被掐断，
+  // 表现为「选了无损就必然获取失败」。故 mp3 档始终保留，仅无损降级档按 avail 过滤。
+  const rest = downChain.slice(1).filter((t) => (t === '320k' || t === '128k' ? true : (!avail.size || avail.has(t))));
   return [downChain[0], ...rest];
 }
 

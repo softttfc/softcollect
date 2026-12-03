@@ -56,10 +56,35 @@ function download(url, dest, redirects = 5) {
     await download(FFMPEG_ZIP_URL, zip).catch(e => die('下载失败: ' + e.message));
     log('解压中…');
     fs.rmSync(dir, { recursive: true, force: true });
-    const ex = spawnSync('powershell', ['-NoProfile', '-Command',
-      `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${dir}' -Force`], { stdio: 'inherit' });
-    if (ex.status !== 0) die('解压失败');
-    const bin = fs.readdirSync(dir).map(d => path.join(dir, d, 'bin')).find(p => fs.existsSync(p));
+    fs.mkdirSync(dir, { recursive: true });
+    // CI 事故（2026-12，PR #29 首次红叉）：GitHub 的 Windows runner 上 `powershell` 解析到
+    // PowerShell 7，其 Microsoft.PowerShell.Archive 在调用
+    // [System.IO.Compression.ZipFileExtensions]::ExtractToDirectory(…, 3 参数) 时抛
+    // "Cannot find an overload … argument count: 3"，解压目录为空，随后误报「压缩包内未找到 bin 目录」。
+    // 对策：优先用系统自带 bsdtar（Windows 10+ 与 runner 都有），失败再退回 powershell / pwsh。
+    // 与 setup-wrapper.js 的解压探测保持同一思路（那边踩过 bsdtar 对个别 zip 条目的兼容问题，
+    // 所以这里保留 PowerShell 作为第二、第三候选，双向兜底）。
+    const expandCmd = `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${dir}' -Force`;
+    const extractors = [
+      ['tar', ['-xf', zip, '-C', dir]],
+      ['powershell', ['-NoProfile', '-NonInteractive', '-Command', expandCmd]],
+      ['pwsh', ['-NoProfile', '-NonInteractive', '-Command', expandCmd]],
+    ];
+    let extracted = false;
+    for (const [cmd, args] of extractors) {
+      let r;
+      try { r = spawnSync(cmd, args, { stdio: 'inherit' }); } catch (e) { r = { status: -1, error: e }; }
+      let produced = 0;
+      try { produced = fs.readdirSync(dir).length; } catch { produced = 0; }
+      if (r && r.status === 0 && produced > 0) { extracted = true; break; }
+      log(`解压未成功（${cmd}${r && r.status != null ? ' code=' + r.status : ''}），换下一种方式…`);
+    }
+    if (!extracted) die('解压失败（tar / powershell / pwsh 均未能解出内容）');
+    // 兼容两种布局：<zip 根>/xxx/bin 或 <zip 根>/bin
+    const bin = fs.readdirSync(dir)
+      .map(d => path.join(dir, d, 'bin'))
+      .concat([path.join(dir, 'bin')])
+      .find(p => fs.existsSync(p));
     if (!bin) die('压缩包内未找到 bin 目录');
     for (const t of ['ffmpeg.exe', 'ffprobe.exe']) fs.copyFileSync(path.join(bin, t), path.join(TOOLS, t));
     fs.rmSync(zip, { force: true }); fs.rmSync(dir, { recursive: true, force: true });

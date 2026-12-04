@@ -135,6 +135,8 @@ export interface Plugin {
     /** 内容身份（文件 <hash>.js / 去重 / 更新删旧） */
     readonly hash: string;
     readonly version?: string;
+    /** 插件声明的 App 版本范围（元数据原样，pending 即可读） */
+    readonly appVersion?: string;
     readonly author?: string;
     readonly description?: string;
     readonly srcUrl?: string;
@@ -197,7 +199,11 @@ export interface IPluginManager {
     /** 启动：读注册表（快）/ 升级首次迁移（一次性）；bootstrap await，不阻塞首屏渲染 */
     setup(): Promise<void>;
 
-    installFromFile(path: string): Promise<InstallResult[]>;
+    /** fileName：真实文件名（content:// 的末段未必是），按它判是不是订阅清单；缺省用 path 判 */
+    installFromFile(
+        path: string,
+        options?: { fileName?: string },
+    ): Promise<InstallResult[]>;
     installFromUrl(url: string): Promise<InstallResult[]>;
     uninstall(platform: string): Promise<void>;
     uninstallMany(platforms: string[]): Promise<void>;
@@ -214,6 +220,8 @@ export interface IPluginManager {
     getByPlatform(platform: string): Plugin | undefined;
     /** 按 item.platform 解析 */
     getByMediaItem(item: MediaBase): Plugin | undefined;
+    /** 解析音源（播放、下载）用的插件：替代插件优先（见 sourcePlugin.ts） */
+    pickSourcePlugin(item: MediaBase): Plugin | undefined;
     /**
      * 支持搜索的已启用插件（按用户 order 升序）；传 type 再筛支持该搜索类型的
      * 命令式读取；React 侧用 useSearchablePlugins（响应插件增删 / 排序 / 启停）

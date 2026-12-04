@@ -370,6 +370,7 @@ function FloatingLyricSettingsPanelView() {
                         trailingInline
                         dense
                         onPress={() => toggleEnabled(!enabled)}
+                        accessibilityChecked={enabled}
                         accessibilityLabel={t(
                             'floatingLyricSettingsPanel.enabled',
                         )}
@@ -412,6 +413,7 @@ function FloatingLyricSettingsPanelView() {
                                           !locked,
                                       )
                         }
+                        accessibilityChecked={statusBar || locked}
                         accessibilityLabel={t(
                             'floatingLyricSettingsPanel.locked',
                         )}

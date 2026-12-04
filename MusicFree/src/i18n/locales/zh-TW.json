@@ -105,7 +105,8 @@
         "operationFailed": "操作失敗",
         "playback": {
             "invalidItem": "無法播放此歌曲",
-            "cellularBlocked": "已關閉行動網路播放"
+            "cellularBlocked": "已關閉行動網路播放",
+            "localFileUnavailable": "無法播放。若找不到檔案，可在「本機音樂」重新掃描。也可能是格式不支援或檔案損毀。"
         },
         "download": {
             "addedToQueue": "已加入下載佇列",
@@ -358,6 +359,8 @@
             "other": "已加入 {count} 首，已略過資訊不完整的歌曲"
         },
         "allExist": "所選歌曲已全部在歌單中",
+        "alreadyIn": "歌曲已在歌單中",
+        "alreadyInLabel": "已加入",
         "createdAddFailed": "歌單已建立，但歌曲加入失敗"
     },
     "recommendTagPanel": {
@@ -1041,6 +1044,7 @@
         "loadError": "推薦載入失敗"
     },
     "artistDetail": {
+        "batchManage": "批量管理",
         "fansCount": {
             "other": "{count} 位粉絲"
         },
@@ -1116,6 +1120,13 @@
         "updating": "正在更新插件…",
         "syncing": "正在同步訂閱源…",
         "opInProgress": "已有插件操作進行中，請稍候",
+        "legacyAppOnly": "僅適用 0.x，功能可能異常",
+        "installConfirm": {
+            "title": "安裝插件？",
+            "fromUrls": "將從以下位址安裝插件：\n{urls}",
+            "fromFile": "將從「{name}」安裝插件。",
+            "confirm": "安裝"
+        },
         "updateResult": {
             "updated": {
                 "other": "已更新 {count} 個插件"

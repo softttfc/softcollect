@@ -74,6 +74,7 @@ export function ControlledSwitchRow({
             trailingInline
             dense={description === undefined}
             onPress={() => onChange(!checked)}
+            accessibilityChecked={checked}
             accessibilityLabel={label}
             accessibilityHint={description}
         />

@@ -2,7 +2,7 @@
  * 歌词文本的文件仓库（RNFS）
  *
  * 分两区：`custom/` 是用户手工编辑的词，不可再生故持久保留、不参与淘汰；
- * `cache-v2/` 是插件默认词与关联来源的词，都能重新取回，故按近似 LRU 淘汰
+ * `cache-v3/` 是插件默认词与关联来源的词，都能重新取回，故按近似 LRU 淘汰
  *
  * 文本不进 MMKV：侧表是「一个 key 一个 JSON blob」，把几 KB 歌词塞进去会让改任何字段
  * （扫描写 localPath、拖一下偏移滑杆）都把整份文本重新序列化 append 一遍
@@ -26,21 +26,28 @@ import { lyricDir } from '@/infra/paths';
 import { mediaHash } from '@/utils/media';
 
 import { removeLegacyLyricCache } from './legacyCache';
+import { normalizeRawLyric } from './structured';
 
 import type { LyricText } from './types';
-import type { MediaRef } from '@/types';
+import type { MediaRef, RawLyric } from '@/types';
 
 /** 用户手工编辑的词：持久，不淘汰 */
 const CUSTOM_DIR = `${lyricDir}/custom`;
 /**
  * 插件词与关联来源的词：可重新取回，按近似 LRU 淘汰
- * 目录名带版本：1.0.0 对只给歌词 URL 的旧插件会把「只有译文」或「没词」记进缓存，
- * 补上旧协议后得换个目录才能重新取到原文。旧目录启动时整个删掉（见 legacyCache）
+ * 存的是归一后的插件协议对象（行级文本，以及有的话结构化歌词），读出后再解析
+ * 目录名带版本：存的内容或取词口径变了、旧条目得重新取时换目录，
+ * 旧目录里的条目在启动淘汰时删掉（历次原因见 legacyCache）
  */
-const CACHE_DIR = `${lyricDir}/cache-v2`;
+const CACHE_DIR = `${lyricDir}/cache-v3`;
 
-/** 缓存条数上限；一条几 KB，5000 条约十几 MB 封顶 */
+/** 缓存条数上限 */
 const CACHE_MAX_ENTRIES = 5000;
+/**
+ * 缓存总字节数上限：只按条数封不住
+ * 行级歌词一条几 KB，带逐字时间的结构化歌词一条约几十 KB（实测一首约 56 KB），5000 条逐字歌词约 280 MB
+ */
+const CACHE_MAX_BYTES = 64 * 1024 * 1024;
 /** 超限时一次清到上限的这个比例，留出余量避免刚清完又超限 */
 const CACHE_PRUNE_TARGET_RATIO = 0.8;
 /**
@@ -54,7 +61,7 @@ const NEGATIVE_TTL_MS = 24 * 60 * 60 * 1000;
  * hit=有词；none=插件明确说过没词且未过期；absent=没缓存过、已过期或内容损坏
  */
 export type CacheLookup =
-    | { kind: 'hit'; text: LyricText }
+    | { kind: 'hit'; lyric: RawLyric }
     | { kind: 'none' }
     | { kind: 'absent' };
 
@@ -93,13 +100,13 @@ export async function readCustomLyric(
     const dest = `${CUSTOM_DIR}/${mediaHash(ref)}.json`;
     const result = await readText(dest);
     if (result.status === 'ok') {
-        return result.text;
+        return result.value;
     }
     if (result.status === 'unreadable') {
         return null;
     }
     const backup = await readText(`${dest}${BACKUP_SUFFIX}`);
-    return backup.status === 'ok' ? backup.text : null;
+    return backup.status === 'ok' ? backup.value : null;
 }
 
 /** 写某首歌的自定义歌词（覆盖已有）；写失败抛出，由调用方决定是否提示 */
@@ -188,10 +195,10 @@ export function deleteCustomLyric(ref: MediaRef): Promise<void> {
 export async function readCachedLyric(ref: MediaRef): Promise<CacheLookup> {
     const hash = mediaHash(ref);
     const textPath = `${CACHE_DIR}/${hash}.json`;
-    const result = await readText(textPath);
+    const result = await readStored(textPath, decodeCachedLyric);
     if (result.status === 'ok') {
         await touch(textPath, new Date()).catch(() => undefined);
-        return { kind: 'hit', text: result.text };
+        return { kind: 'hit', lyric: result.value };
     }
     if (result.status === 'corrupt') {
         // 正文写坏了就地清掉，让下次取词重新拉；不去看负缓存标记——
@@ -215,10 +222,11 @@ export async function readCachedLyric(ref: MediaRef): Promise<CacheLookup> {
 /** 写入某个身份的歌词缓存；同时清掉负缓存标记，保持正负两态互斥 */
 export async function writeCachedLyric(
     ref: MediaRef,
-    text: LyricText,
+    lyric: RawLyric,
 ): Promise<void> {
     const hash = mediaHash(ref);
-    await writeText(CACHE_DIR, `${hash}.json`, text);
+    await ensureDir(CACHE_DIR);
+    await writeFile(`${CACHE_DIR}/${hash}.json`, JSON.stringify(lyric), 'utf8');
     await removeQuietly(`${CACHE_DIR}/${hash}.none`);
 }
 
@@ -264,8 +272,10 @@ export async function pruneCustomLyricTemps(): Promise<void> {
 }
 
 /**
- * 淘汰超出上限的缓存条目，按 mtime 最旧优先
- * 一次清到上限的 CACHE_PRUNE_TARGET_RATIO，留出余量避免刚清完又超限
+ * 淘汰超出上限的缓存条目，按 mtime 最旧优先；上限有两道，哪道先到按哪道
+ * - 条数：超过 CACHE_MAX_ENTRIES 时一次清到它的 CACHE_PRUNE_TARGET_RATIO，留出余量避免刚清完又超限
+ * - 字节：从最新的往旧的累加文件大小，加上某一条就超过 CACHE_MAX_BYTES 时，它和比它更旧的都删；
+ *   单条自身就超过 CACHE_MAX_BYTES 的只删它自己、不参与累加
  * 由 core/lyric 在启动时调一次即可：单次会话新增的条目远到不了上限
  */
 export async function pruneLyricCache(): Promise<void> {
@@ -278,20 +288,35 @@ export async function pruneLyricCache(): Promise<void> {
         return;
     }
     // 必须先要求 isFile：RNFS 的 unlink 对目录是递归删除，名字碰巧匹配就会整棵删掉
-    const managed = entries.filter(
+    const files = entries.filter(
         entry =>
             entry.isFile() &&
             (TEXT_NAME.test(entry.name) || MARKER_NAME.test(entry.name)),
     );
-    if (managed.length <= CACHE_MAX_ENTRIES) {
-        return;
-    }
+    // 单条自身就超过字节预算的单独挑出来删：留在下面的累加里，最新的一条超限会把整个目录都带走
+    const oversized = files.filter(entry => sizeOf(entry) > CACHE_MAX_BYTES);
+    const managed = files.filter(entry => sizeOf(entry) <= CACHE_MAX_BYTES);
     // mtime 缺失的排最前优先淘汰：读不到时间的条目没有「热」的证据
     managed.sort(
         (a, b) => (a.mtime?.getTime() ?? 0) - (b.mtime?.getTime() ?? 0),
     );
-    const keep = Math.floor(CACHE_MAX_ENTRIES * CACHE_PRUNE_TARGET_RATIO);
-    for (const entry of managed.slice(0, managed.length - keep)) {
+    const keepLimit =
+        managed.length > CACHE_MAX_ENTRIES
+            ? Math.floor(CACHE_MAX_ENTRIES * CACHE_PRUNE_TARGET_RATIO)
+            : managed.length;
+    let keep = 0;
+    let bytes = 0;
+    while (keep < keepLimit) {
+        bytes += sizeOf(managed[managed.length - 1 - keep]);
+        if (bytes > CACHE_MAX_BYTES) {
+            break;
+        }
+        keep += 1;
+    }
+    for (const entry of [
+        ...managed.slice(0, managed.length - keep),
+        ...oversized,
+    ]) {
         // 条目刚从 readDir 拿到，直接删不必再 exists 一次（省掉一半过桥调用）
         await unlink(`${CACHE_DIR}/${entry.name}`).catch(() => undefined);
     }
@@ -299,15 +324,47 @@ export async function pruneLyricCache(): Promise<void> {
 
 // —— 内部 ——
 
-/** 读取结果，含义见 readText */
-type ReadResult =
-    | { status: 'ok'; text: LyricText }
+/** 缓存条目的字节数；读不到、不是正数的按 0 算 */
+function sizeOf(entry: { size: unknown } | undefined): number {
+    const size = entry?.size;
+    return typeof size === 'number' && size > 0 ? size : 0;
+}
+
+/** 读取结果，含义见 readStored */
+type ReadResult<T = LyricText> =
+    | { status: 'ok'; value: T }
     | { status: 'missing' }
     | { status: 'corrupt' }
     | { status: 'unreadable' };
 
+/** 读一份自定义歌词文本；结论的含义见 readStored */
+function readText(path: string): Promise<ReadResult> {
+    return readStored(path, decodeCustomText);
+}
+
+/** 自定义歌词的落盘形状：正文必须是字符串 */
+function decodeCustomText(parsed: unknown): LyricText | null {
+    if (
+        typeof parsed !== 'object' ||
+        parsed === null ||
+        typeof (parsed as LyricText).rawLrc !== 'string'
+    ) {
+        return null;
+    }
+    const { rawLrc, translation } = parsed as LyricText;
+    return typeof translation === 'string'
+        ? { rawLrc, translation }
+        : { rawLrc };
+}
+
+/** 缓存条目的落盘形状：归一后一个认识的字段都不剩，就是写坏了 */
+function decodeCachedLyric(parsed: unknown): RawLyric | null {
+    const lyric = normalizeRawLyric(parsed);
+    return Object.keys(lyric).length > 0 ? lyric : null;
+}
+
 /**
- * 读一份歌词文本
+ * 读一份落盘的歌词；decode 把 JSON 解析结果收成目标形状，形状不对返回 null
  * 持久化数据是系统边界：异常不抛给取词链，而是分成三种结论——
  * missing=判定不存在；corrupt=存在但内容不可用；unreadable=存在但此刻读不到（文件可能完好）
  *
@@ -315,7 +372,10 @@ type ReadResult =
  * File.exists，只能做到与 exists 等价。stat 成功后 readFile 的任何失败都算 unreadable——RNFS 会把打开失败也
  * 映射成 ENOENT，但此时已确认文件在
  */
-async function readText(path: string): Promise<ReadResult> {
+async function readStored<T>(
+    path: string,
+    decode: (parsed: unknown) => T | null,
+): Promise<ReadResult<T>> {
     try {
         await stat(path);
     } catch (error) {
@@ -330,35 +390,11 @@ async function readText(path: string): Promise<ReadResult> {
         return { status: 'unreadable' };
     }
     try {
-        const parsed: unknown = JSON.parse(raw);
-        if (
-            typeof parsed !== 'object' ||
-            parsed === null ||
-            typeof (parsed as LyricText).rawLrc !== 'string'
-        ) {
-            return { status: 'corrupt' };
-        }
-        const { rawLrc, translation } = parsed as LyricText;
-        return {
-            status: 'ok',
-            text:
-                typeof translation === 'string'
-                    ? { rawLrc, translation }
-                    : { rawLrc },
-        };
+        const value = decode(JSON.parse(raw));
+        return value === null ? { status: 'corrupt' } : { status: 'ok', value };
     } catch {
         return { status: 'corrupt' };
     }
-}
-
-/** 覆盖写目的文件；两端的 writeFile 都是覆盖语义，无需先删 */
-async function writeText(
-    dir: string,
-    name: string,
-    text: LyricText,
-): Promise<void> {
-    await ensureDir(dir);
-    await writeFile(`${dir}/${name}`, JSON.stringify(text), 'utf8');
 }
 
 /**

@@ -611,3 +611,89 @@
 - 事件广播 `engine-event` 到全部窗口（eventFilter 可分流）；stop() 先发 shutdown RPC 1.5s 后 kill。
 
 > **维护提醒**：每次阅览代码发现新事实，顺手追加到对应分区；分区不够用就新加。「🔍待验证」项落实后改「✅」并补行号。本文件随仓库走 git，别提交到杂物目录。
+
+## 十八、安妮独家音源·加密容器与原生解密器（2026-12-09）✅已验证
+
+> 密钥派生、容器布局、混淆内层实现属于**核心机密**，不随仓库分发（源码由作者私有保管）。
+> 本节只记宿主接线与工程坑，便于后续维护/发版。
+
+### 1. 两类插件并存（硬约束）
+- **普通混淆插件**（明文 JS + javascript-obfuscator）：`sources-worker.js:loadRuntime` 老路径，**一个字节都不动**。
+- **加密容器插件**：`#@` 标识块内多一行 `#@ecy …`，正文替换为单行 `/*BASE64:…*/` 容器。
+- 分流点：`annie/main/streaming/unseal.js:isSealed()`（先看 `#@ecy`，兜底 `/*BASE64:`），命中调原生解密器，未命中走原逻辑；加载点 `sources-worker.js:loadRuntime()`。
+- 解密器缺失 → 抛「缺少解密组件（native/annie-unseal）」，**不静默降级成空脚本**。
+
+### 2. 解密器分发
+| 位置 | 说明 |
+|---|---|
+| `native/bin/annie-unseal.exe` | 仓库内只放产物（独立进程：stdin 容器 → stdout 明文） |
+| 打包 | `package.json` → `extraResources: native/bin → native`，运行时落 `resources/native/` |
+| 路径解析 | `unseal.js:resolveBinary()` 三候选：dev `native/bin` / `resources/native` / `app.asar.unpacked` |
+
+为什么必须独立进程：Node vm 沙箱禁用了 `eval/Function/WebAssembly`，密码学实现不能放 JS；独立进程还能做崩溃隔离（解密器挂掉不带走主进程）。
+
+### 3. 构建链（源码在仓库外）
+`rustc 1.84 (LLVM 19.1.5)` → `annie-obf`（自研 FLA+BCF+SUB，链接 LLVM 19.1.7）→ `linkproxy` 链接期替换 core 的 rlib。一条命令：`build-hardened.ps1`。
+
+### 4. 硬坑（都踩过，别再回头）
+- **分配器 shim**：`__rust_alloc/__rust_dealloc` 只出现在 **crate root** 目标文件里。替换 bin 的 `.rcgu.o` → LNK2019。故逻辑必须放 lib crate，只换 lib 的 rlib。
+- **`lto="fat"` + 换对象 = 数十个未定义符号**（fat LTO 内部化 std 符号）；改 `lto=false` 后 rlib 只剩 bitcode，`link.exe` 报 LNK1107 → 依赖须 `-C embed-bitcode=no`。
+- **FLA 的合法性前提**：扁平化后 dispatcher 成为所有块唯一前驱，跨块 SSA 值失去支配关系。LLVM 的 `RegToMem` **跳过 mayHaveSideEffects 的指令（call）**，需自己把所有跨块值落栈。
+- **原 entry 的 alloca** 必须搬到新 entry；`DemotePHIToStack(PN, {})` 传空 optional 会把 alloca 落进 PHI 自己所在的块 —— 必须显式给插入点。
+- **LLVM 直出的 COFF 对 `.rdata` 用 ADDR32**（rustc 用 ADDR32NB）→ 链接需 `-C link-arg=/LARGEADDRESSAWARE:NO`。
+- **现成 OLLVM 移植不可用**：`JiaPai12138/OLLVM-19`（clang 19.1.7）的 `-fla` 生成**死循环**，`-sub/-split/-sobf/-igv` 完全无效；且 `rustc_driver` 不导出 LLVM 符号，Windows 上 `-Z llvm-plugins` 走不通。
+
+### 5. 实测
+- 解密器体积 182 KB → 286 KB；解密开销 29–38 ms（每次加载音源一次）。
+- 往返字节一致；改 1 字节 → exit 3 拒绝；二进制内不含种子/常量明文/源码路径。
+- 生产 worker e2e：加密插件 `加载 ✅` + 心跳 200 + 真实取链；普通混淆插件回归同样 ✅。
+
+### 6. 补充（白盒版，2026-12-09 晚）
+- 容器新增 scheme `ANNIEPLG/2`（打包默认）；解密器**同时兼容** `ANNIEPLG/1`，历史插件不用重打。
+- 分流标记：`#@ecy ANNIEPLG/1` 或 `#@ecy ANNIEPLG/2`，`unseal.js:isSealed()` 只看 `#@ecy` 前缀，不区分版本。
+- 解密器体积 286 KB → 521 KB（多出来的是查表数据，不是代码）。
+- 构建两个新坑：
+  - `annie-obf` 走 LLVM 窄字符路径 API，**中文目录会报 "No mapping for the Unicode character"** → 必须经 ASCII 临时目录中转（构建脚本已处理）。
+  - panic Location 会把**构建机绝对路径**写进二进制 → 两个构建步都要 `--remap-path-prefix=<源码根>=~`，已计入脚本。
+
+### 7. 「loaded 回执」≠「插件可用」（2026-12-09 实测修掉）
+- ✅已验证：安妮独家音源顶层**同步**注册 `lx.on('request')`，但就绪标志在 `boot()` 里 `await` 心跳之后才置位。旧实现 `loadRuntime` 只等 handler 注册就回执 `loaded`，此后 **~300ms** 内任何 `musicUrl` 都会被插件按「宿主心跳未通过」拒掉（实测：`loaded` 回执后立刻请求 → REJECT；轮询到 301ms 才出链）。
+- 触发场景：启用音源后立刻播放 / 启动恢复上次播放 / 沙箱重启后排队请求重试。
+- 修法（`sources-worker.js`）：`state.initedFired` 在 `lx.send('inited')` 时置位，`loadRuntime` 回执前再等它。
+- **只对「安妮独家源（有 `#@` 标识块）或加密容器」等，上限 3s**（评审意见第 1、2 条）：第三方洛雪源不靠 inited 判就绪，无条件等会让每个源白加 ~800ms（`init` 对 entries 是串行循环，实测单个最小源回执 995ms）；独家源则给到 3s，慢就绪写法（实测 1.2s 才 `send('inited')`）也能等到，不再靠请求侧重试。
+- 修后实测（`_tmp-scripts/e2e-review-cases.js`，全部打真实 worker）：旧第三方源 loaded **62ms**、慢就绪独家源 loaded **1283ms 且首个请求即成功**、加密插件 loaded **206ms** 后立刻请求出链；`node scripts/check-syntax.js` 172 文件 0 失败。
+- 安卓侧同源问题已先修（`LxPluginHost.sessionFor` 等 `initedSourcesJson`，不是等 handler 注册）——两端现在语义一致。
+
+### 7.1 `isSealed` 收紧 + 解不开时回退明文（评审意见第 3 条，2026-12-09）
+- 旧判据「正文任意位置出现 `/*BASE64:` 就算容器」会误判普通源（该字面量出现在注释/字符串里即中），而 `decrypt()` 失败后没有回退分支 → **整源加载失败**。
+- 现在（`unseal.js`）：`#@ecy` 头部是唯一权威判据；正文兜底改为**结构校验** `looksLikeContainer()`（取出 `/*BASE64:` … `*/` 的 base64，只解前 16 字节验 `ANNIEPLG` 魔数）。
+- 再加一层兜底（`sources-worker.js:loadRuntime`）：解密抛错时，`hasHeaderMarker()` 为真 → 说明确实标了容器，照旧报错；为假 → 判为误判，打一行 `console.warn` 后**按明文执行**。
+- 实测：正文含 `'/*BASE64:QUJDREVGR0g=*/'` 字面量的普通源 → loaded 58ms、请求正常。
+
+### 8. 交接状态（2026-12-09）
+- 解密器源码包已**私发作者**：`安妮-unseal-源码包-20261209.zip`（13.1 MB / 45 项，含 `unseal-core/`、`wb/`（种子+白盒表）、`tools/seal.js`/`verify.js`/`check-sealed.js`、`obf/`+`annie-obf.exe`、`linkproxy/`、`android/`、`tools/jsvm/`、README 与交付说明）。
+- 仓库内只保留 Windows 二进制（`native/bin/annie-unseal.exe`）与接线代码；**源码、种子、白盒表一律不入库**。
+- 首批只提交 Windows 端；Android（`D:\AnnieMusic` 仓库）与 iOS/macOS 待各自单独提交。
+- **二进制核对值**（换二进制/打包后复核同源用）：
+  - `native/bin/annie-unseal.exe` 536,064 B
+  - SHA-256 `1ee5eff589d074be413e3f3ba0979604f6392488b5aed36667a5823c6d3fbd3f`
+  - 白盒表指纹 `--fp` → `25b4895618cdfc5d`
+
+
+
+---
+
+## 十九、音源沙箱逃逸面：真防线是「进程旗标」，不是 vm 的 codeGeneration（2026-12-09）✅已验证
+
+- **结论**：`vm.createContext(..., { codeGeneration: { strings:false, wasm:false } })` 只约束「在该 context 内编译」的代码；沙箱里任何一个**宿主 realm 的对象**（`console.log`、`setTimeout`、`TextEncoder`、`lx.on`、`lx.utils.crypto.buffer`）都能拿到宿主 `Function` 构造器，`fn.constructor('return process')()` 直接越狱。
+- 真正的封堵来自 `child_process.fork` 的 **`--disallow-code-generation-from-strings`**（`sources.js:47`）：它是**进程级** V8 旗标，连宿主 realm 的 Function 构造器一起禁掉。
+- 同一份用例两种跑法（这就是历史红叉的真相）：
+  - 带旗标：**8 阻断 / 0 逃逸**
+  - 不带旗标：**3 阻断 / 5 逃逸**（`console.log` / `globalThis` / `TextEncoder` / `lx.on` / `Buffer` 全中）
+- 历史红叉的根因是**测试脚本自身没带旗标**（不是产品漏洞），且 `scripts/sandbox-escape-test.js` **从来没进过 CI**——`npm run test:sandbox` 只跑 `sandbox-e2e-test.js`。
+- 本次改动：
+  1. `scripts/sandbox-escape-test.js` 重写：**不带旗标就带旗标重新拉起自己**（`process.execArgv` 判定），并先自检旗标是否真生效；用例扩到 12 条（补 `setTimeout.constructor`、`atob.constructor`、`typeof process`、`typeof require`）。
+  2. `sources-worker.js` 启动加 **fail-closed 守卫**：`Function('return 1')` 若没抛错，直接打印致命并 `exit(1)`——以后谁删了 execArgv 或 Node 改行为，沙箱会拒绝启动而不是静默变不安全。
+  3. `package.json`：`test:sandbox` 改为 `sandbox-e2e-test.js && sandbox-escape-test.js`，CI（ci.yml:57 / release.yml:77）从此真正闸住逃逸面。
+- 复现/验收：`npm run test:sandbox` → `12 阻断 / 0 逃逸`；不带旗标 fork worker → `exit 1` + 致命日志；带旗标 fork → 正常收到 `ready`。
+- 遗留边界（仍然成立，勿当已解决）：Node vm **官方声明不是安全边界**，进程旗标只堵「字符串生成代码」这一条链；原型链污染、资源耗尽（死循环/大内存）仍靠 `timeout` + 主进程 ping 熔断兜底，第三方音源仍须来源可信。

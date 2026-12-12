@@ -15,6 +15,7 @@ import {
   EngineState,
 } from '@shared/types/engine'
 import { NotificationKinds } from '@shared/types/notification'
+import { createMockSettingsManager as createBaseSettingsManager } from '@test-utils/core-mocks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../events/event-bus'
 import type { SettingsManager } from '../settings/settings-manager'
@@ -63,46 +64,31 @@ const FEATURE_REPORT: EngineFeatureReport = {
 }
 
 function createMockSettingsManager(): SettingsManager {
-  return {
-    getEngine: vi.fn(() => ({
-      rpcPort: 16800,
-      rpcSecret: 'test-secret',
-      dhtEnabled: true,
-      listenPort: 6881,
-      dhtListenPort: 6881,
-      performanceProfile: 'auto',
-      maxConcurrentDownloads: 5,
-      maxConnectionPerServer: 64,
-      split: 16,
-      minSplitSize: 4194304,
-      userAgent: 'Motrix/2.0',
-      sessionSaveInterval: 60,
-      fileAllocation: 'none',
-      diskCache: 33554432,
-      sqlite3Persistence: true,
-      sqlite3DbPath: '',
-      sqlite3HistoryLimit: -1,
-    })),
-    getApp: vi.fn(() => ({
-      defaultSaveDir: '/Users/test/Downloads',
-    })),
-    getProxy: vi.fn(() => ({
-      enabled: false,
-      protocol: 'http',
-      host: '',
-      port: 8080,
-      user: '',
-      password: '',
-      bypass: [],
-      scopes: {
-        download: false,
-        updateApp: false,
-        updateTrackers: false,
-        plugins: false,
+  return createBaseSettingsManager(
+    {
+      engine: {
+        rpcPort: 16800,
+        rpcSecret: 'test-secret',
+        dhtEnabled: true,
+        listenPort: 6881,
+        dhtListenPort: 6881,
+        performanceProfile: 'auto',
+        maxConcurrentDownloads: 5,
+        maxConnectionPerServer: 64,
+        split: 16,
+        minSplitSize: 4194304,
+        userAgent: 'Motrix/2.0',
+        sessionSaveInterval: 60,
+        fileAllocation: 'none',
+        diskCache: 33554432,
+        sqlite3Persistence: true,
+        sqlite3DbPath: '',
+        sqlite3HistoryLimit: -1,
       },
-    })),
-    update: vi.fn().mockResolvedValue(undefined),
-  } as unknown as SettingsManager
+      app: { defaultSaveDir: '/Users/test/Downloads' },
+    },
+    { update: vi.fn().mockResolvedValue(undefined) }
+  )
 }
 
 function createMockProcessManager(): Aria2ProcessManager {
@@ -348,6 +334,30 @@ describe('EngineSupervisor', () => {
       expect(policy.commit).toHaveBeenCalledWith(resolved)
       expect(order).toEqual(['commit', 'ready'])
       expect(supervisor.getState()).toBe(EngineState.Ready)
+    })
+
+    it('applies the latest queue limit saved during startup before publishing Ready', async () => {
+      const initial = { ...settings.getEngine(), maxConcurrentDownloads: 1 }
+      const updated = { ...initial, maxConcurrentDownloads: 10 }
+      vi.mocked(settings.getEngine).mockReturnValue(initial)
+      vi.mocked(rpcClient.connect).mockImplementation(async () => {
+        vi.mocked(settings.getEngine).mockReturnValue(updated)
+        await supervisor.applyEngineSettings(initial, updated)
+      })
+      const ready = vi.fn()
+      eventBus.on(Events.EngineRecovered, ready)
+      await supervisor.start('/usr/bin/aria2c')
+      expect(
+        vi.mocked(configBuilder.buildArgs).mock.calls[0][0]
+          .maxConcurrentDownloads
+      ).toBe(1)
+      expect(ready).toHaveBeenCalledOnce()
+      expect(rpcClient.changeGlobalOption).toHaveBeenCalledWith(
+        expect.objectContaining({ 'max-concurrent-downloads': '10' })
+      )
+      expect(
+        vi.mocked(rpcClient.changeGlobalOption).mock.invocationCallOrder.at(-1)
+      ).toBeLessThan(ready.mock.invocationCallOrder[0])
     })
 
     it('repairs a proxy update persisted while the engine is Starting', async () => {
@@ -1646,6 +1656,38 @@ describe('EngineSupervisor', () => {
   })
 
   describe('applyEngineSettings', () => {
+    it('does not replay an older settings snapshot over a newer queue limit', async () => {
+      await supervisor.start('/usr/bin/aria2c')
+      const previous = settings.getEngine()
+      const next = { ...previous, maxConcurrentDownloads: 10 }
+      vi.mocked(settings.getEngine).mockReturnValue(next)
+      await supervisor.applyEngineSettings(previous, next)
+      expect(rpcClient.changeGlobalOption).toHaveBeenCalledWith({
+        'max-concurrent-downloads': '10',
+      })
+      vi.mocked(rpcClient.changeGlobalOption).mockClear()
+      await supervisor.applyEngineSettings(previous, previous)
+      expect(rpcClient.changeGlobalOption).not.toHaveBeenCalled()
+    })
+
+    it('retries a failed limit change even when the saved setting is unchanged', async () => {
+      await supervisor.start('/usr/bin/aria2c')
+      const previous = settings.getEngine()
+      const next = { ...previous, maxConcurrentDownloads: 10 }
+      vi.mocked(settings.getEngine).mockReturnValue(next)
+      vi.mocked(rpcClient.changeGlobalOption).mockRejectedValueOnce(
+        new Error('RPC unavailable')
+      )
+      await expect(
+        supervisor.applyEngineSettings(previous, next)
+      ).rejects.toThrow('RPC unavailable')
+      vi.mocked(rpcClient.changeGlobalOption).mockClear()
+      await supervisor.applyEngineSettings(next, next)
+      expect(rpcClient.changeGlobalOption).toHaveBeenCalledExactlyOnceWith({
+        'max-concurrent-downloads': '10',
+      })
+    })
+
     it('never installs a global seeding timer during hot updates', async () => {
       await supervisor.start('/usr/bin/aria2c')
       vi.mocked(rpcClient.changeGlobalOption).mockClear()

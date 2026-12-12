@@ -1,6 +1,6 @@
 {
   "name": "clash-verge",
-  "version": "2.6.0",
+  "version": "2.6.0-rc",
   "license": "GPL-3.0-only",
   "scripts": {
     "prepare": "husky || true",
@@ -132,5 +132,5 @@
     ]
   },
   "type": "module",
-  "packageManager": "pnpm@12.28.0"
+  "packageManager": "pnpm@12.29.0"
 }

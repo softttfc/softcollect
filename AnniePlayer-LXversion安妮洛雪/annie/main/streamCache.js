@@ -9,6 +9,7 @@ const path = require('path');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises'); // V4.4.3 安全审计：pipeline 转发源流错误，防 unhandled error 崩主进程
 const { app, ipcMain, dialog, BrowserWindow, net } = require('electron');
+const umcrypto = require('./streaming/umcrypto');
 
 let loadStore = null, touchStore = null, flushStore = null;
 const inflight = new Set(); // 边下边播去重（key 级）
@@ -42,6 +43,20 @@ function extOf(url) {
   const m = String(url || '').split('?')[0].match(/\.([a-z0-9]{2,5})$/i);
   const e = m ? m[1].toLowerCase() : '';
   return /^(flac|mp3|m4a|aac|ogg|opus|wav|wma)$/.test(e) ? e : 'mp3';
+}
+
+/* 落盘后的真实容器类型：读文件头认魔数，认不出才退回按 URL 猜。
+ * 加密音频拿到的 URL 是本机解密代理的 `/u/<token>`（无后缀），只按 URL 猜必然错成 mp3。 */
+function sniffedExt(file, url) {
+  try {
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(64);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+    const byMagic = umcrypto.plainExtension(buf.subarray(0, n));
+    if (byMagic) return byMagic;
+  } catch { /* 读不到就退回按 URL 猜 */ }
+  return extOf(url);
 }
 
 /* 命中返回 { path, size }；条目在但文件没了 → 清条目返回 null */
@@ -78,7 +93,6 @@ function fill(ck) {
   return (async () => {
     const file = key + '.' + extOf(ck.url);
     const part = path.join(cacheDir(), file + '.part');
-    const fin = path.join(cacheDir(), file);
     try {
       fs.mkdirSync(cacheDir(), { recursive: true });
       const resp = await net.fetch(ck.url, { headers: ck.headers || {} });
@@ -89,13 +103,19 @@ function fill(ck) {
       await pipeline(Readable.fromWeb(resp.body), fs.createWriteStream(part));
       const size = fs.statSync(part).size;
       if (!size) throw new Error('empty');
+      /* 扩展名按**落盘文件的明文魔数**定，不按 URL 猜：
+       * 加密音频（QQ mflac/mgg）在这条路上拿到的是本机解密代理的 `http://127.0.0.1:PORT/u/<token>`，
+       * URL 没有任何后缀，旧逻辑一律回落 `.mp3` —— flac 数据被命名成 .mp3（能播，但名字/类型全错）。
+       * 明文魔数永远准，改完对「无后缀直链」也一起修好了。 */
+      const finalName = key + '.' + sniffedExt(part, ck.url);
+      const fin = path.join(cacheDir(), finalName);
       try { fs.renameSync(part, fin); } catch { fs.copyFileSync(part, fin); fs.unlinkSync(part); }
       /* V4.6.4：落盘前重新读索引再 merge——旧实现用网络等待前的旧快照整体覆盖，
        * 等待期间其他 key 的 fill/lookup(lastUse)/清理写盘全被回滚丢失。
        * 重新 load 后若条目已被并发写入则保留（inflight 同 key 去重，理论上不会撞）。 */
       const idx2 = loadIdx();
       idx2[key] = {
-        file, size, lastUse: Date.now(), title: ck.title || '', artist: ck.artist || '',
+        file: finalName, size, lastUse: Date.now(), title: ck.title || '', artist: ck.artist || '',
         provider: ck.provider || '', quality: ck.quality || ''
       };
       saveIdx(idx2);

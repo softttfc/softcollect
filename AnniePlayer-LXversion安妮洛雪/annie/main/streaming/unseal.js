@@ -65,8 +65,38 @@ function containerTag(script) {
 }
 
 /**
+ * 解密器签名公钥（Ed25519，hex）。私钥只在打包机的 `解密器/signing/` 下，**绝不入库**。
+ * 宿主在 spawn 之前验 `<bin>.sig`：有人把解密器换成一个"把明文吐到文件里"的假二进制时，
+ * 解密器自己的 `.text` 自校验毫无用处（那本来就是别人的程序），签名才是这条路的封堵。
+ */
+const UNSEAL_PUBKEY_HEX = 'f3c897350761f989a189d8914bf132e8310e8bcfa889313ed2de303b2d0e8e97';
+
+/** 用公钥校验二进制签名；返回 { ok, reason } */
+function verifyBinary(binPath) {
+  try {
+    const fsx = require('fs');
+    const crypto = require('crypto');
+    const sigFile = binPath + '.sig';
+    if (!fsx.existsSync(sigFile)) return { ok: false, reason: '缺少签名文件 ' + path.basename(sigFile) };
+    const data = fsx.readFileSync(binPath);
+    const sigHex = fsx.readFileSync(sigFile, 'utf8').trim();
+    if (!/^[0-9a-fA-F]{128}$/.test(sigHex)) return { ok: false, reason: '签名文件格式不对' };
+    const raw = Buffer.from(UNSEAL_PUBKEY_HEX, 'hex');
+    const pub = crypto.createPublicKey({
+      key: { kty: 'OKP', crv: 'Ed25519', x: raw.toString('base64url') },
+      format: 'jwk',
+    });
+    const ok = crypto.verify(null, data, pub, Buffer.from(sigHex, 'hex'));
+    return ok ? { ok: true } : { ok: false, reason: '签名不匹配（二进制被替换过）' };
+  } catch (e) {
+    return { ok: false, reason: (e && e.message) || String(e) };
+  }
+}
+
+/**
  * 定位解密器。三候选路径（打包产物 / dev 仓库 / asarUnpack），
  * 与 AGENTS.md 第 5 条「工具路径解析」一致：少一个候选就会在 dev 或打包环境静默失效。
+ * 命中后**必须验签**：不通过就当作不存在（继续试下一个候选），全失败则报错。
  */
 function resolveBinary() {
   if (_binChecked) return _binPath;
@@ -85,7 +115,11 @@ function resolveBinary() {
   candidates.push(path.join(process.cwd(), 'native', EXE_NAME));
   for (const c of candidates) {
     try {
-      if (c && fs.existsSync(c)) { _binPath = c; return _binPath; }
+      if (!c || !fs.existsSync(c)) continue;
+      // 命中即验签：签名缺失/不匹配 → 视为不可用（继续试下一个候选）
+      const v = verifyBinary(c);
+      if (v.ok) { _binPath = c; return _binPath; }
+      console.warn('[unseal] 跳过未通过签名校验的解密器: ' + c + '（' + v.reason + '）');
     } catch { }
   }
   _binPath = '';
@@ -141,10 +175,18 @@ function decrypt(script, opts) {
         return;
       }
       const detail = Buffer.concat(err).toString('utf8').trim();
+      /* 退出码语义与解密器一致（见解密器 README「错误码」）：
+       *   2 认证失败 · 3 容器格式非法 · 4 读写失败
+       *   5 环境保护触发（反调试/反注入）——**必须单独提示**，否则会被当成「密钥不对」查错方向
+       *   6 缺少宿主密钥（预留：双段密钥）· 7 自检失败 */
       const reason = code === 2 ? '校验失败（密钥不符或文件被篡改）'
         : code === 3 ? '容器格式非法'
           : code === 4 ? '读写失败'
-            : '解密失败(code=' + code + ')';
+            : code === 5 ? '环境校验未通过（疑似调试/注入环境）'
+              : code === 6 ? '缺少宿主密钥'
+                : code === 7 ? '解密组件自检失败'
+                  : code === 8 ? '解密组件完整性校验失败（二进制被改动）'
+                    : '解密失败(code=' + code + ')';
       reject(new Error('加密音源' + reason + (detail ? '：' + detail : '')));
     });
     child.stdin.on('error', () => { }); // 子进程提前退出时避免 EPIPE 崩溃
@@ -152,4 +194,5 @@ function decrypt(script, opts) {
   });
 }
 
-module.exports = { isSealed, hasHeaderMarker, available, decrypt, containerTag, resolveBinary };
+module.exports = { isSealed, hasHeaderMarker, available, decrypt, containerTag, resolveBinary, verifyBinary, UNSEAL_PUBKEY_HEX };
+

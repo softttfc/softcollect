@@ -57,6 +57,11 @@ public sealed class FfmpegPcmStream : IDisposable
             args.Add("-reconnect_streamed"); args.Add("1");
             args.Add("-reconnect_delay_max"); args.Add("5");
             args.Add("-rw_timeout"); args.Add("15000000"); // 15 秒（微秒）
+            // 每次 seek 都是重开进程：不显式压小探测窗口的话，ffmpeg 默认最多读 5 MB 才认格式，
+            // 而 flac 的 STREAMINFO 就在头 8 KB —— 那 5 MB 全白花在「拖动进度条松手到出声」上。
+            // 512 KB / 0.5 秒对音频容器足够；本地文件不走这条分支，探测本来就便宜。
+            args.Add("-probesize"); args.Add("524288");
+            args.Add("-analyzeduration"); args.Add("500000");
             if (!string.IsNullOrWhiteSpace(headers)) { args.Add("-headers"); args.Add(headers); }
         }
         if (offsetSec > 0.001) { args.Add("-ss"); args.Add(offsetSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)); }

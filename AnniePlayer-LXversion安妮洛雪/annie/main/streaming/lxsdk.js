@@ -10,6 +10,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const sources = require('./sources');
 const { httpFetch } = require('./lx-http');
+const umcrypto = require('./umcrypto');
 
 const PROVIDERS = ['kg', 'kw', 'mg', 'tx', 'wy'];
 const PROVIDER_NAMES = { kg: '酷狗音乐', kw: '酷我音乐', mg: '咪咕音乐', tx: 'QQ 音乐', wy: '网易云音乐' };
@@ -158,19 +159,49 @@ function urlExt(url) {
   return (url.split('?')[0].split('#')[0].split('.').pop() || '').toLowerCase();
 }
 
-/* 平台加密容器（QMC/酷狗kgm/网易ncm/酷狗vpr 等）：内容加密，普通解码器无法播放 */
+/* 平台加密容器（QMC/酷狗kgm/网易ncm/酷狗vpr 等）：内容加密，普通解码器无法播放。
+ * **但"能不能播"由解密封装决定，不由后缀决定**：umcrypto 落地后 QQ 的 mflac/mgg 已经能边播边解，
+ * 还按这张表一律拉黑，就等于"明明能播却判格式不符→一路降级到 128k→整首失败"。
+ * 安卓端一直能放、Windows 端放不了，直接原因就是这一处（日志里成片的
+ * `[lxsdk] 格式不符，降级: flac → http://...xxx.mflac`）。
+ *
+ * 现在的判据：**有解密器就按解密后的真实容器判档位，没有解密器才判失败。** */
 const ENCRYPTED_EXT = new Set([
-  'mflac', 'mgg', 'mggl',                                   // QQ 音乐 QMCv2 新系
+  'mflac', 'mflac0', 'mflac2', 'mflach', 'mgg', 'mgg0', 'mgg1', 'mgg2', 'mggl', // QQ 音乐 QMCv2 新系
   'qmc0', 'qmc2', 'qmc3', 'qmcflac', 'qmcogg', 'qmcra',     // QQ 音乐 QMC 老系
   'tm0', 'tm2', 'tm3', 'tm6',                               // QQ 音乐更老系
   'ncm',                                                    // 网易云加密
   'kgm', 'kgma', 'kgmv', 'vpr',                             // 酷狗加密
 ]);
 
+/* 加密容器解密后的**明文容器**：mflac/qmcflac = 无损，其余 QMC 系都是有损（mp3/ogg 家族） */
+const ENC_PLAIN_EXT = {
+  mflac: 'flac', mflac0: 'flac', mflac2: 'flac', mflach: 'flac', qmcflac: 'flac',
+  mgg: 'ogg', mgg0: 'ogg', mgg1: 'ogg', mgg2: 'ogg', mggl: 'ogg', qmcogg: 'ogg',
+  qmc0: 'mp3', qmc2: 'mp3', qmc3: 'mp3',
+};
+
+function decryptable(url) {
+  try { return !!umcrypto.formatOf(url); } catch { return false; }
+}
+
+/* 对外暴露的容器扩展名：加密容器一律报**解密后**的明文容器，
+ * 否则下载/缓存会按 mflac 写盘（名字与内容不符）。 */
+function plainExtOf(url) {
+  const e = urlExt(url);
+  if (ENC_PLAIN_EXT[e]) return ENC_PLAIN_EXT[e];
+  return e || 'mp3';
+}
+
 async function verifyUrlFormat(url, type) {
   const wantLossless = type === 'flac' || type === 'flac24bit';
   const ext = urlExt(url);
-  if (ENCRYPTED_EXT.has(ext)) return false; // 加密容器：任何档位判失败
+  if (ENCRYPTED_EXT.has(ext)) {
+    // 没有解密器：仍是"下下来也不能播"，判失败让任务层换源/重试
+    if (!decryptable(url)) return false;
+    // 有解密器：按解密后的真实容器判档位（mflac = 无损，mgg/qmc0… = 有损）
+    return ENC_PLAIN_EXT[ext] === 'flac' ? wantLossless : !wantLossless;
+  }
   if (ext === 'flac') return wantLossless;
   if (ext === 'mp3' || ext === 'm4a' || ext === 'aac') return !wantLossless;
   if (ext && ext.length <= 5 && /^[a-z0-9]+$/.test(ext) && ext !== 'com' && ext !== 'net') {
@@ -395,7 +426,7 @@ async function songUrl({ provider, song, quality = 'hires', lockType = false }) 
         return {
           provider, playable: true, url, headers: '',
           quality: `${lastSourceName || '音源'}·${QUALITY_LABEL[type] || type}`,
-          format: (urlExt(url) || 'mp3').toLowerCase(),
+          format: plainExtOf(url),
           level: type, viaSource: true,
           requestedType: requested,
           downgraded: type !== requested, // 实际音质低于所选档位时为 true
@@ -408,7 +439,7 @@ async function songUrl({ provider, song, quality = 'hires', lockType = false }) 
       return {
         provider, playable: true, url, headers: '',
         quality: QUALITY_LABEL[type] || type,
-        format: (urlExt(url) || 'mp3').toLowerCase(),
+        format: plainExtOf(url),
         level: type, viaSource: false,
         requestedType: requested,
         downgraded: type !== requested,

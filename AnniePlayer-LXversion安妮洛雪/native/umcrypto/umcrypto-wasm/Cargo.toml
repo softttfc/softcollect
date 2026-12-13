@@ -1,0 +1,13 @@
+[package]
+name = "umcrypto-wasm"
+description = "um_crypto (QQ mflac/mgg) decryptor as a freestanding WASM module."
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "umcrypto"
+crate-type = ["cdylib"]
+
+[dependencies]
+umc_qmc = { path = "../um_crypto/qmc" }

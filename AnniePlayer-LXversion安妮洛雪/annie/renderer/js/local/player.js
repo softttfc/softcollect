@@ -1335,7 +1335,9 @@ window.annieStreamPlay = async function (track) {
     const cf = window.annieSettings ? (annieSettings.ui.crossfadeSec || 0) : 0;
     // V4.6：Apple Music 本地解密流不走 crossfade——切歌时引擎 ffprobe 探测的是冷启动的
     // 127.0.0.1 流（首 chunk 要等 playlist/密钥），探测不稳定；AM 切歌已有 playlist 缓存+预取加速
-    const method = (track.provider !== 'am' && (cf > 0 || gaplessOn())) ? 'play.crossfade' : 'play';
+    // 同一条规矩覆盖所有加密音频：QQ mflac/mgg 走的也是本机解密代理地址，探测要现拉 vkey 地址，
+    // 一慢就 play.crossfade 超时 + 音频线程卡死。
+    const method = (track.provider !== 'am' && !track.encrypted && (cf > 0 || gaplessOn())) ? 'play.crossfade' : 'play';
     // V4.4：流媒体播放缓存——命中则引擎直接解码本地缓存文件（track.url 身份不变，歌词/统计/收藏链路不受影响）；
     // 未命中后台边播边存（失败静默）。仅洛雪五平台（载荷带 song 原始对象）；Qobuz 不带 song 天然跳过
     let playPath = track.url, playHeaders = track.headers;

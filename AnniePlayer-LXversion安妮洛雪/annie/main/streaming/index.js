@@ -36,7 +36,137 @@ async function search({ provider, keywords, page, limit }) {
 }
 
 async function songUrl(params) {
-  return lxsdk.songUrl(params);
+  const result = await lxsdk.songUrl(params);
+  return rewriteEncrypted(result);
+}
+
+/* 加密音频（目前是 QQ mflac / mgg）：插件把 ekey 放进 URL fragment 带回来（`…#ekey=…`），
+ * 或者文件自带页脚 key。两种都换成 127.0.0.1 的明文地址交给引擎——
+ * ffmpeg 只认 http(s)，且它自己不会解密。
+ *
+ * 这里**不认识任何具体格式**：后缀 → kind 由 `umcrypto.formatOf()` 查表，
+ * 解密由 wasm 里的 rust registry 分发；加新格式不动本文件。 */
+const umcrypto = require('./umcrypto');
+const umProxy = require('./umProxy');
+
+function fetchImpl() {
+  try { return require('electron').net.fetch; } catch { return globalThis.fetch; }
+}
+
+/* 读一段明文/密文，带出总长与实际是否真的按 Range 回了。
+ * 上游不认 Range 会回 200 + 整个文件：这时 `content-length` 就是总长（有用），
+ * 但字节不是我们要的那一段（不可用），所以必须 `ranged` 分开判。
+ * `maxBytes` 是硬上限——绝不为读 1 KB 把整首歌拉下来。 */
+async function readRange(url, range, maxBytes) {
+  const resp = await fetchImpl()(url, {
+    headers: { Range: range, 'User-Agent': 'okhttp/5.5.1' },
+  });
+  if (!resp.ok && resp.status !== 206) {
+    try { resp.body && resp.body.cancel(); } catch { /* 已释放 */ }
+    return null;
+  }
+  const cr = resp.headers.get('content-range');
+  const crMatch = cr ? /\/\s*(\d+)\s*$/.exec(cr) : null;
+  const ranged = resp.status === 206;
+  /* 206 却不带 Content-Range 的那一段长度只是「这一段的字节数」，当总量用会把播放截断；
+   * 只有 200（整份实体）的 content-length 才是总长。 */
+  const total = (crMatch ? Number(crMatch[1]) : 0) ||
+    (ranged ? 0 : Number(resp.headers.get('content-length')) || 0);
+  const chunks = [];
+  let got = 0;
+  const reader = resp.body && resp.body.getReader();
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.length) {
+      chunks.push(Buffer.from(value));
+      got += value.length;
+    }
+    if (got >= maxBytes) {
+      try { await reader.cancel(); } catch { /* 已释放 */ }
+      break;
+    }
+  }
+  const bytes = got ? Buffer.concat(chunks).subarray(0, maxBytes) : Buffer.alloc(0);
+  return { bytes, total: Number.isFinite(total) ? total : 0, ranged };
+}
+
+async function rewriteEncrypted(result) {
+  if (!result || !result.url || result.playable === false) return result;
+  const media = umcrypto.parseMediaUrl(result.url);
+  const format = umcrypto.formatOf(media.url);
+  if (!format && !media.ekey) return result;
+
+  const label = (format && format.id) || 'qmc2';
+  try {
+    await umcrypto.load();
+  } catch (e) {
+    throw new Error(umcrypto.describeFailure('component', label));
+  }
+
+  let ekey = media.ekey;
+  let descriptor = null;
+  /* 尾页**无条件**读一次：ekey 就算由插件给了，`footerLen` 也只有页脚知道。
+   * 缺了它明文总长会多出页脚的字节数——末尾那段被当数据解出来写进文件，
+   * 下载回来的成品尾部就是垃圾。顺带这一趟还能拿到密文总长。 */
+  let tail = null;
+  try {
+    tail = await readRange(media.url, 'bytes=-1024', 1024);
+  } catch {
+    tail = null;
+  }
+  if (tail && tail.ranged) {
+    try {
+      descriptor = await umcrypto.probe({
+        head: Buffer.alloc(0),
+        tail: tail.bytes,
+        total: tail.total,
+      });
+    } catch (e) {
+      if (!ekey) throw new Error(umcrypto.describeFailure('decrypt', label, e.message));
+    }
+    if (descriptor && !ekey) ekey = descriptor.ekey || '';
+  }
+  if (!ekey) throw new Error(umcrypto.describeFailure('no-key', label));
+
+  const footerLen = (descriptor && descriptor.footerLen) || 0;
+  const cipherTotal = (tail && tail.total) || 0;
+  const plainLen = cipherTotal ? Math.max(0, cipherTotal - footerLen) : 0;
+
+  const entry = {
+    kind: (descriptor && descriptor.kind) || (format && Number(format.kind)) || 1,
+    formatId: (descriptor && descriptor.formatId) || label,
+    footerLen,
+    plainLen,
+    ekey,
+    url: media.url,
+    contentType: (format && format.contentType) || 'application/octet-stream',
+  };
+
+  let localUrl;
+  try {
+    localUrl = await umProxy.localUrlFor(entry);
+  } catch (e) {
+    console.error('[umcrypto] 起解密代理失败:', e.message);
+    throw new Error(umcrypto.describeFailure('decrypt', label, e.message));
+  }
+  /* 扩展名只能看**明文**魔数：密文没有魔数，而 `r.url` 此时已是 127.0.0.1 的令牌地址、
+   * 更没有后缀。以前这里回落到 mp3，于是 mflac/mgg 下载下来全被命名成 .mp3。 */
+  let ext = '';
+  try {
+    const head = await readRange(localUrl, 'bytes=0-15', 16);
+    if (head) ext = umcrypto.plainExtension(head.bytes);
+  } catch {
+    ext = '';
+  }
+  console.log('[umcrypto] 加密音频改走本机解密代理:', media.url.slice(0, 80), ext || '(未识别明文)');
+  return {
+    ...result,
+    url: localUrl,
+    sourceUrl: media.url,
+    format: ext || result.format || '',
+    encrypted: true,
+  };
 }
 
 async function enrichSavedSongs(songs) {
@@ -465,4 +595,5 @@ module.exports = {
   leaderboards, leaderboardList, songLists, songListSearch, songListDetail, albumSearch, albumSongs,
   PROVIDERS,
   sources, // 音源管理 API 透出给 IPC 层
+  __rewriteEncrypted: rewriteEncrypted, // 仅供 scripts/umcrypto-test.js 做端到端自测
 };

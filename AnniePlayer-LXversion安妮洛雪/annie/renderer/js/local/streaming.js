@@ -421,6 +421,13 @@ async function playStreamAt(i) {
     window.annieStreamPlay({
       url: r.url,
       headers: r.headers || null,
+      /* 加密音频（QQ mflac/mgg）交出去的是本机解密代理地址：**必须让播放层知道**，
+       * 否则它会拿这个地址去做 crossfade 的 ffprobe 探测 —— 一次播放要开三条代理流、
+       * 每条都去拉一次 QQ 的 vkey 地址，探测一慢就 `引擎调用超时: play.crossfade`，
+       * 音频线程跟着卡死（`Stop 超时（音频线程无响应）`）。
+       * 与 AM 本地解密流同一条规矩：解密流不参与 crossfade（见 player.js 的 method 判定）。 */
+      encrypted: r.encrypted === true,
+      format: r.format || '',
       title: song.name,
       artist: song.artist,
       album: song.album || '',

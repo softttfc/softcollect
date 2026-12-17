@@ -6,10 +6,19 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 新增自研 DSP 音效引擎（仅 Android），从播放设置或播放页进入
+- 支持 10 段均衡器（12 种预设）和 11 种可调的内置音效
+- 支持导入、导出和分享音效包，可从文件或链接导入，也支持 APO 参数和 WAV
+
 ### 变更
 
 - 更新说明在条目左侧显示分类标签，条目间距也加大了。
 - 调整了桌面歌词卡的字号上限，歌词可以调得更大了（#750）
+- 系统均衡器换成了新的音效设置，原来的均衡器设置会自动保留
+- 调整了音译歌词按钮的图标
+- 调整 Android 版本号规则，Obtainium 等更新工具能识别新版本了（#749）
 
 ### 修复
 
@@ -18,19 +27,35 @@
 - 修复网络慢时安装插件或同步订阅失败、重试也失败的问题（#731）
 - 修复播放队列里有些歌点了没反应、播完一首就停住的问题（#746、#751）
 - 修复平板、车机等大屏上歌词字号调到最大也看不清的问题（#750）
-- 修复部分歌曲一直只播 30 秒试听或重播时提前切歌的问题
+- 修复部分歌曲一直播放不完整或重播时提前切歌的问题
 - 修复窄屏手机上英文界面部分文字显示不全或挤在一起的问题
+- 修复多次恢复备份后出现多个同名歌单的问题（#762）
+- 修复部分 Android 15 及以上机型自动切歌后没有声音的问题（#763）
+- 修复开启「播放失败时尝试更换音源」后，遇到播不了的链接仍会停播或切歌的问题
 
 ### 开发者
 
+- Android 的 versionCode 改为按版本号递增（400000 + 主版本×10000 + 次版本×100 + 修订号，1.0.2 为 410002），不再固定为 400011，Obtainium 等工具可识别新版本；所有架构包同号，降级不能再直接覆盖安装（#749）。
+- Android 的签名测试包可以在任意分支上打；发布时要求构建提交已在 master 上。
 - 补全类型前缀并去重，应用内说明不再带末尾 issue 号。
 - 新增「开发者」小节，仅入更新日志和 Release，不进弹窗；纯开发者版可发版。
 - 发布时对超过中文 40 字或英文 100 字符的条目发出非阻塞警告。
+- 新增自研 DSP 音效引擎，Android 随包提供预编译 `.so`；音效包 `.mfeffect` 为 ZIP，内含 `manifest.json` 和 WAV 文件。
+- 插件协议 `MediaSource` 新增可选字段 `loudness`（积分响度 LUFS，接收 −70～0）和 `peak`（峰值 dBFS，接收 −60～+6），`getMediaSource` 返回值与 `source[quality]` 内嵌均可提供，越界或非有限数按未知处理；目前只校验并随解析结果透传，暂无消费方。
+
+### Added
+
+- In-house DSP sound effect engine (Android only), from Playback settings or Now Playing
+- 10-band EQ with 12 presets, plus 11 adjustable built-in effects
+- Import, export, and share effect packs from files or links, including Equalizer APO files and WAVs
 
 ### Changed
 
 - Update notes show category tags on the left and leave more space between entries.
 - The desktop lyrics card now has larger font size options (#750)
+- The system equalizer is replaced by the new sound effect settings, and your EQ settings carry over
+- New icon for the romanization lyrics button
+- Obtainium and similar update tools can now detect new Android versions (#749)
 
 ### Fixed
 
@@ -39,14 +64,21 @@
 - Plugin installs or subscription syncs failed on slow connections, even after retrying (#731)
 - Some queued songs did not play when tapped, and playback stopped before the next song (#746, #751)
 - Lyrics were too small even at max size on tablets, car displays, and other large screens (#750)
-- Some songs only played a 30-second preview or skipped to the next track early on replay
+- Some songs kept stopping partway through or skipped to the next track early on replay
 - Some text in the English UI was cut off or crowded together on phones with narrow screens
+- Restoring the same backup more than once created duplicate playlists (#762)
+- No sound after automatically moving to the next song on some Android 15+ devices (#763)
+- Playback stopped or skipped on unplayable links with “Try another source when playback fails” on
 
 ### Developers
 
+- The Android versionCode now increases with each version (400000 + major×10000 + minor×100 + patch, so 1.0.2 is 410002) instead of staying at 400011, so Obtainium and similar tools detect updates. All ABI builds share one code; downgrades can no longer be installed over a newer version (#749).
+- Release-signed Android test builds can run on any branch; publishing requires the build commit to be on master.
 - Tag every entry, dedupe type words, and drop trailing issue refs from in-app notes.
 - Add Developers section: changelog and GitHub Release only, not app dialog; dev-only releases work.
 - Warn without blocking release when entries exceed 40 Chinese or 100 English characters.
+- The in-house DSP engine ships as a prebuilt Android `.so`. `.mfeffect` packs are ZIPs with `manifest.json` and WAV files.
+- Plugin protocol: `MediaSource` gains optional `loudness` (integrated LUFS, accepted −70 to 0) and `peak` (dBFS, accepted −60 to +6), from `getMediaSource` or embedded `source[quality]`. Out-of-range or non-finite values count as unknown. For now they are only validated and carried through resolved sources; nothing consumes them yet.
 
 ## [1.0.1] - 2026-12-06
 

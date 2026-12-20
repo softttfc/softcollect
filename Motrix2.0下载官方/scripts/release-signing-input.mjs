@@ -47,7 +47,7 @@ const TRUSTED_INPUT_SHA256 = Object.freeze({
   'scripts/sign-macos.mjs':
     '98bda5c77dce2a3e5d9c9a2f8211f4d5594d060bf9d2839326db50dc41f8c58b',
   'electron-builder.signing.json':
-    '2215870338b6bd63a0c37b205d184ab2a3f6b4615e32db1f49fc5d4ddbc0fb93',
+    '56295a10a2c74354ad9b71f90d119d8b6ee39780badae81a603f05530c83f536',
   'signing-build-resources/256x256.png':
     'dcc14074b89edd296147ccd427e204e592c873cb2710eef539fabf2184ad0031',
   'signing-build-resources/background.tiff':

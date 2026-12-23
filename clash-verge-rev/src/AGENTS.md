@@ -28,3 +28,11 @@
   UI is reachable.
 - Reuse or release cache keys, timers and subscriptions on refresh. Recreate
   per-attempt resources on retry.
+
+## Generated files and suppressions
+
+- Keep generated files generator-owned. Change the source or generator rather
+  than generated outputs, and do not add handwritten comments to generated
+  files.
+- Keep suppressions narrow and explain their rationale at the suppression
+  boundary.

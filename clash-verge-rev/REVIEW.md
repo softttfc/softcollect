@@ -20,6 +20,14 @@ Use [task routing](AGENTS.md#task-routing) to select the applicable contracts.
   Suggest simplification only when a concrete duplicate state, side effect, or
   unnecessary abstraction can be removed while preserving required behavior.
 
+## Comments
+
+- Apply the [code comment rules](AGENTS.md#code-comments) to new and modified
+  comments. Flag unnecessary explanations, missing required references and
+  citations that do not support the claim.
+- Check affected claims against the current implementation across producers
+  and consumers. Prefer deleting stale explanations. Avoid unrelated cleanup.
+
 ## Frontend
 
 - Check whether an older response or event can overwrite newer authoritative state,

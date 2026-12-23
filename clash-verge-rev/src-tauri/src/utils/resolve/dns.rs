@@ -10,9 +10,7 @@ use std::{
 };
 use tokio::sync::{Mutex, MutexGuard};
 
-// Avoid IPs in Chromium's DoH auto-upgrade list (e.g. 1.1.1.1, 8.8.8.8), which bypass TUN dns-hijack
-// and fake-ip in Chromium browsers and Electron apps; the values only resolve externally if left behind.
-const PLACEHOLDER_DNS: &str = "114.114.114.114\n223.5.5.5";
+const PLACEHOLDER_DNS: &str = "114.114.114.114\n223.5.5.5\n1.1.1.1";
 // Scripts run under lifecycle_lock, and networksetup waits for other preference writers without a limit.
 pub(crate) const DNS_SCRIPT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -103,7 +101,6 @@ enum DnsScriptOutcome {
     Deferred,
 }
 
-/// On timeout the script's whole process group is killed, so no networksetup it started writes late.
 async fn run_dns_script(action: DnsScript, guard: MutexGuard<'static, ()>) -> anyhow::Result<DnsScriptOutcome> {
     let script_name = match action {
         DnsScript::Set => "set_dns.sh",

@@ -116,6 +116,10 @@ export interface ConfigSchema {
     'floatingLyric.statusBar.backgroundOpacity': number;
     /** 状态栏条：归一化纵向锚点 0–1；此形态不可拖，由设置面板写入 */
     'floatingLyric.statusBar.positionY': number;
+    /** 状态栏条：归一化横向位置 0–1（按文字可移动的范围）；0.5 = 居中 */
+    'floatingLyric.statusBar.positionX': number;
+    /** 状态栏条：文字阴影；浅色背景配深色字时可关 */
+    'floatingLyric.statusBar.textShadow': boolean;
 
     // —— 车机与蓝牙（Android）——
     /** 把当前句写进媒体会话元数据，供车机 / 蓝牙设备显示（锁屏与通知标题随之变为歌词） */
@@ -144,6 +148,8 @@ export interface ConfigSchema {
         presetId?: string;
         knobs?: Record<string, Record<string, number>>;
     };
+    /** 音量提升（dB，0 = 关闭）；不进备份：合适的值取决于设备和耳机，恢复到别的设备上可能突然变响 */
+    'audioEffect.boost': number;
     /**
      * 已安装音效包索引（缓存，可由 fx/packs/ 原文件重建）；形状见 core/audioEffect 的 InstalledPack
      * 不进备份：包的 IR 原文件不随设置走（设计 §6.4 知情欠账）
@@ -243,10 +249,12 @@ export const configDefaults: Partial<ConfigSchema> = {
     'floatingLyric.statusBar.fontSize': 14,
     'floatingLyric.statusBar.backgroundOpacity': 0,
     'floatingLyric.statusBar.positionY': 0,
+    'floatingLyric.statusBar.positionX': 0.5,
+    'floatingLyric.statusBar.textShadow': true,
     'sessionLyric.enabled': false,
     // audioEffect.eqEnabled 默认关；eqGains/eqPreset 不列默认 → 读回 undefined，setup 按设备段数拉平并落库
     'audioEffect.eqEnabled': false,
-    // audioEffect.eq / effect / packs 不列默认：读回 undefined 时由 core/audioEffect 回落平直 / 无 / 重建
+    // audioEffect.eq / effect / boost / packs 不列默认：读回 undefined 时由 core/audioEffect 回落平直 / 无 / 0 / 重建
     // 睡眠场景里几分钟误差无代价、被切醒有，故默认不中断歌曲
     // lastCustomMinutes 不列默认 → 未用过自定义时读回 undefined，面板不显示「上次」
     'sleepTimer.waitForCurrentEnd': true,
@@ -350,6 +358,8 @@ export const configRules = {
     'floatingLyric.statusBar.fontSize': numberInRange(12, 18),
     'floatingLyric.statusBar.backgroundOpacity': numberInRange(0, 0.9),
     'floatingLyric.statusBar.positionY': isUnitInterval,
+    'floatingLyric.statusBar.positionX': isUnitInterval,
+    'floatingLyric.statusBar.textShadow': isBoolean,
     'sessionLyric.enabled': isBoolean,
     'audioEffect.eqEnabled': isBoolean,
     'audioEffect.eqGains': (
@@ -380,6 +390,7 @@ export const configRules = {
                         isRecord(knobs) &&
                         Object.values(knobs).every(isFiniteNumber),
                 ))),
+    'audioEffect.boost': isFiniteNumber,
     'audioEffect.packs': (
         value: unknown,
     ): value is ConfigSchema['audioEffect.packs'] => Array.isArray(value),

@@ -321,9 +321,11 @@
             "bottom": "底部"
         },
         "positionFine": "纵向微调",
+        "positionX": "横向位置",
         "fontSize": "字号",
         "textColor": "文字颜色",
-        "backgroundOpacity": "背景透明度"
+        "backgroundOpacity": "背景透明度",
+        "textShadow": "文字阴影"
     },
     "playbackNotification": {
         "favorite": "收藏",
@@ -483,8 +485,12 @@
     },
     "currentEffectBar": {
         "noneTitle": "无附加音效",
-        "noneHint": "仅应用均衡器设置。",
         "adjust": "调节"
+    },
+    "volumeBoostRow": {
+        "title": "音量提升",
+        "hint": "音量小的歌更响，原本就响的变化不大",
+        "summary": "音量 {value}"
     },
     "audioEffectQuickPanel": {
         "equalizer": "均衡器",

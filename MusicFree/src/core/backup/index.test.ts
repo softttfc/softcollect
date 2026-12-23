@@ -333,8 +333,10 @@ describe('createBackup', () => {
             'plugin.subscribeUrl',
             'floatingLyric.desktop.positionY',
             'floatingLyric.statusBar.positionY',
+            'floatingLyric.statusBar.positionX',
             'audioEffect.eqGains',
             'audioEffect.eqPreset',
+            'audioEffect.boost',
         ]) {
             expect(configGetStored).not.toHaveBeenCalledWith(excluded);
         }

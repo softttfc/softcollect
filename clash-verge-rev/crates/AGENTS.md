@@ -39,6 +39,13 @@
   `unwrap()` and `expect()` for internal invariants. Propagate invalid required
   external input; default only where the contract defines a meaning.
 
+## Comments and contracts
+
+- Document only essential public API guarantees that callers cannot infer
+  from the signature, such as cancellation or rollback semantics.
+- `SAFETY` comments must state the exact unsafe preconditions and the checks
+  that establish them.
+
 ## Background work and failures
 
 - One owner orders start, replacement, shutdown and cleanup. In the app use

@@ -337,10 +337,12 @@
             "middle": "Middle",
             "bottom": "Bottom"
         },
-        "positionFine": "Fine tune",
+        "positionFine": "Vertical adjustment",
+        "positionX": "Horizontal position",
         "fontSize": "Font size",
         "textColor": "Text color",
-        "backgroundOpacity": "Background opacity"
+        "backgroundOpacity": "Background opacity",
+        "textShadow": "Text shadow"
     },
     "playbackNotification": {
         "favorite": "Add to favorites",
@@ -503,8 +505,12 @@
     },
     "currentEffectBar": {
         "noneTitle": "No added effects",
-        "noneHint": "Only the equalizer is applied.",
         "adjust": "Adjust"
+    },
+    "volumeBoostRow": {
+        "title": "Volume Boost",
+        "hint": "Quiet songs get louder. Loud ones barely change.",
+        "summary": "Vol {value}"
     },
     "audioEffectQuickPanel": {
         "equalizer": "Equalizer",

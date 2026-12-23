@@ -321,9 +321,11 @@
             "bottom": "底部"
         },
         "positionFine": "縱向微調",
+        "positionX": "橫向位置",
         "fontSize": "字級",
         "textColor": "文字顏色",
-        "backgroundOpacity": "背景透明度"
+        "backgroundOpacity": "背景透明度",
+        "textShadow": "文字陰影"
     },
     "playbackNotification": {
         "favorite": "收藏",
@@ -483,8 +485,12 @@
     },
     "currentEffectBar": {
         "noneTitle": "無附加音效",
-        "noneHint": "僅套用等化器設定。",
         "adjust": "調整"
+    },
+    "volumeBoostRow": {
+        "title": "音量提升",
+        "hint": "小聲的歌會變大聲，原本就大聲的差別不大",
+        "summary": "音量 {value}"
     },
     "audioEffectQuickPanel": {
         "equalizer": "等化器",

@@ -19,6 +19,7 @@ interface GlobalData {
   fontSize: number
   gettingUrlId: string
   isCarMode: boolean
+  isLandscapeEnvironment: boolean
 
   playerError: boolean
   // event_app: AppType
@@ -78,7 +79,7 @@ declare global {
     showArtistSelector: (artists: Artist[], onSelect: (artist: Artist) => void) => void
     triggerSearch: (text: string) => void
     'wy-cookie-set': (cookie: string) => void
-    'tx-cookie-set': (cookie: string) => void
+    'tx-cookie-set': (cookie: string, source?: 'web' | 'native') => void
     'kg-cookie-set': (cookie: string) => void
     'xiaomi-cookie-set': (cookie: string) => void
     showWyLoginChoice: () => void

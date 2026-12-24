@@ -32,6 +32,7 @@ const defaultSetting: LX.AppSetting = {
   'common.wy_cookie': '',
   'common.wy_serpapi_key': '',
   'common.tx_cookie': '',
+  'common.tx_cookie_source': '',
   'common.kg_cookie': '',
   'common.xiaomusic_last_url': '',
   'common.xiaomusic_last_time': 0,
@@ -48,8 +49,11 @@ const defaultSetting: LX.AppSetting = {
   'common.xiaomi_default_source': 'wy',
   'common.alwaysKeepStatusbarHeight': true,
   'common.lockLandscape': false,
+  'common.autoLandscapeOnCar': true,
   'common.hideNavigationBar': false,
   'common.hideStatusBar': false,
+  // 沉浸式全屏：开启=内容铺到系统栏下（当前默认）；关闭=系统自动避让，内容排在导航栏上方
+  'common.immersiveFullscreen': true,
   'common.isEnableLog': false,
   'common.isEnableAccountLog': false,
   'common.isEnablePlayerLog': false,
@@ -57,6 +61,7 @@ const defaultSetting: LX.AppSetting = {
   'common.isEnableSyncLog': false,
   'common.isEnableXiaoaiLog': false,
   'common.isEnablePluginLog': false,
+  'common.isEnableCarLog': false,
   'debug.showRelaySetting': false,
   'debug.showPlaybackIdentity': false,
   'debug.showCkRefresh': false,
@@ -283,6 +288,7 @@ const defaultSetting: LX.AppSetting = {
   'theme.picOpacity': 60,
   'theme.bottomPlayerBgOpacity': 95,
   'theme.bottomPlayerBgRadius': 16,
+  'theme.searchTipOpacity': 50,
 }
 
 if (new Date().getMonth() < 2) {

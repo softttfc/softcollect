@@ -12,6 +12,7 @@ import settingState from '@/store/setting/state'
 import { migrateMetaData, migrateListData } from './migrate'
 import { exitApp, tipDialog } from '@/utils/tools'
 import { compareVer } from '@/utils'
+import { normalizeWyCookie } from '@/utils/cookie'
 
 const primitiveType = ['string', 'boolean', 'number']
 const checkPrimitiveType = (val: any): boolean => val === null || primitiveType.includes(typeof val)
@@ -56,7 +57,11 @@ const mergeSetting = (
     const targetSettingKeys = Object.keys(targetSetting)
 
     const processKey = (key: keyof LX.AppSetting) => {
-      const targetValue: any = targetSetting[key]
+      const rawValue = targetSetting[key]
+      const targetValue: any =
+        key === 'common.wy_cookie' && typeof rawValue === 'string'
+          ? normalizeWyCookie(rawValue)
+          : rawValue
       const isPrimitive = checkPrimitiveType(targetValue)
       let shouldSkip = false
 
@@ -381,6 +386,10 @@ export const initSetting = async () => {
     const bgOpacity = setting['theme.bottomPlayerBgOpacity']
     if (typeof bgOpacity === 'number' && (bgOpacity < 30 || bgOpacity > 100)) {
       setting['theme.bottomPlayerBgOpacity'] = Math.min(100, Math.max(30, Math.round(bgOpacity)))
+    }
+    const searchTipOpacity = setting['theme.searchTipOpacity']
+    if (typeof searchTipOpacity === 'number' && (searchTipOpacity < 0 || searchTipOpacity > 100)) {
+      setting['theme.searchTipOpacity'] = Math.min(100, Math.max(0, Math.round(searchTipOpacity)))
     }
     if (setting['playDetail.isShowSource'] !== true) setting['playDetail.isShowSource'] = true
     if (setting['playDetail.isShowQuality'] !== true) setting['playDetail.isShowQuality'] = true

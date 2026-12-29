@@ -10,13 +10,8 @@ import { scaleSizeH } from '@/utils/pixelRatio'
 import musicSdk from '@/utils/musicSdk'
 import { debounce } from '@/utils'
 
-export const ITEM_HEIGHT = scaleSizeH(36)
+export const ITEM_HEIGHT = scaleSizeH(44)
 
-/**
- * Optional tipSearch interface. Kuwo returns plain hot words (the same data
- * Q-music shows in its aggregate search); other platforms return song results.
- * Kept optional so a source without tipSearch simply shows no dropdown.
- */
 interface TipSearchModule {
   tipSearch?: {
     search: (keyword: string) => Promise<string[]>
@@ -31,12 +26,10 @@ export interface SearchTipType {
 interface SearchTipProps {
   source: string
   onSearch: (keyword: string) => void
+  inset?: number
 }
 
-// Only used as the slide-in animation origin of SearchTipList (translateY = -height / 2).
-const TIP_ANIM_HEIGHT = 200
-
-const SearchTip = forwardRef<SearchTipType, SearchTipProps>(({ source, onSearch }, ref) => {
+const SearchTip = forwardRef<SearchTipType, SearchTipProps>(({ source, onSearch, inset }, ref) => {
   const searchTipListRef = useRef<_SearchTipListType<string>>(null)
   const [visible, setVisible] = useState(false)
   const visibleListRef = useRef(false)
@@ -68,9 +61,6 @@ const SearchTip = forwardRef<SearchTipType, SearchTipProps>(({ source, onSearch 
         | undefined
       const currentTipSearch = currentSdk?.tipSearch
 
-      // Kuwo's plain hot words are preferred for every platform — this is the
-      // same source Q-music uses in its aggregate search. Fall back to the
-      // selected platform's own tip search when kuwo has no result or fails.
       const fallbackToCurrent = () => {
         if (
           sourceRef.current === 'kw' ||
@@ -113,9 +103,6 @@ const SearchTip = forwardRef<SearchTipType, SearchTipProps>(({ source, onSearch 
     requestTip(keyword, requestId)
   }
 
-  // Switching platform must re-run suggestion with the current word, otherwise the
-  // dropdown only refreshes after the user edits the text. The requestId discards a
-  // late response from the previous platform.
   useEffect(() => {
     if (firstRenderRef.current) {
       firstRenderRef.current = false
@@ -129,14 +116,19 @@ const SearchTip = forwardRef<SearchTipType, SearchTipProps>(({ source, onSearch 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source])
 
-  // Tapping the blank area closes the dropdown. Clear the pending state too so a
-  // debounced response arriving afterwards cannot re-open it.
   const handlePressBg = () => {
     visibleListRef.current = false
     lastKeywordRef.current = ''
     requestIdRef.current++
     searchTipListRef.current?.setList([])
   }
+
+  const handleHidden = useCallback(() => {
+    setVisible(false)
+    visibleListRef.current = false
+    lastKeywordRef.current = ''
+    requestIdRef.current++
+  }, [])
 
   useImperativeHandle(
     ref,
@@ -146,11 +138,9 @@ const SearchTip = forwardRef<SearchTipType, SearchTipProps>(({ source, onSearch 
         if (!visible) {
           setVisible(true)
           requestAnimationFrame(() => {
-            searchTipListRef.current?.setHeight(TIP_ANIM_HEIGHT)
             applySearch(keyword)
           })
         } else {
-          searchTipListRef.current?.setHeight(TIP_ANIM_HEIGHT)
           applySearch(keyword)
         }
       },
@@ -159,10 +149,6 @@ const SearchTip = forwardRef<SearchTipType, SearchTipProps>(({ source, onSearch 
     [visible]
   )
 
-  // QQ / NetEase suggestions are shown as "song - artist" so same-name tracks are
-  // distinguishable, but feeding that whole string into search usually matches
-  // nothing. Search on the song name only; plain hot words (Kugou / Kuwo) have no
-  // " - " separator and pass through untouched.
   const pickKeyword = (suggestion: string) => {
     const separator = suggestion.indexOf(' - ')
     return separator > 0 ? suggestion.slice(0, separator).trim() : suggestion
@@ -185,8 +171,11 @@ const SearchTip = forwardRef<SearchTipType, SearchTipProps>(({ source, onSearch 
       ref={searchTipListRef}
       renderItem={renderItem}
       onPressBg={handlePressBg}
+      onHidden={handleHidden}
       keyExtractor={getkey}
       getItemLayout={getItemLayout}
+      itemHeight={ITEM_HEIGHT}
+      inset={inset}
     />
   ) : null
 })
@@ -200,7 +189,6 @@ const styles = createStyle({
     height: ITEM_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 15,
-    paddingRight: 15,
+    paddingHorizontal: 16,
   },
 })

@@ -16,6 +16,7 @@ const {
   QQ_RENEW_AGE,
   QQ_RETRY_BACKOFF,
   qqRenewalDue,
+  qqMusicKeyExpiry,
 } = require('../../.tmp/autotest/src/utils/musicSdk/tx/qqCookie.js')
 const { createQQSession } = require('../../.tmp/autotest/src/utils/musicSdk/tx/qqSession.js')
 const playlistRequestModule = require('../../.tmp/autotest/src/core/platformPlaylistRequests.js')
@@ -161,6 +162,18 @@ test('QQ Cookie parser preserves large IDs, duplicate values, case, and separato
   )
 })
 
+test('startup never skips incomplete QQ web credentials just because refresh tokens exist', async () => {
+  const incomplete = payload('12345', '', NOW)
+  const q = harness({ original: incomplete, verify: () => assert.fail('must report incomplete before validation') })
+  assert.deepEqual(await q.run('startup'), { success: false, skipped: true, reason: 'incomplete' })
+  assert.equal(q.statuses.at(-1)[1], 'incomplete')
+  assert.equal(q.calls.length, 0)
+  const skey = harness({ original: incomplete + '; p_skey=fixture' })
+  await skey.run('startup')
+  assert.equal(skey.statuses.at(-1)[1], 'valid')
+  assert.equal(skey.calls.length, 0)
+})
+
 test('WeChat key keeps WeChat identity even beside complete stale QQ tokens', async () => {
   const cookie = payload() + '; wxuin=18446744073709551616; tmelogintype=1; qqmusic_key=W_X_fake'
   const parsed = parseQQCookieCredential(cookie)
@@ -302,7 +315,7 @@ for (const [name, replacements] of [
       const renew = pause()
       const q = harness({ renew: () => renew.promise })
       const attempt = q.run('startup')
-      await Promise.resolve()
+      for (let i = 0; !q.calls.length && i < 20; i++) await new Promise(setImmediate)
       assert.equal(q.calls.length, 1)
       for (const cookie of replacements) q.replace(cookie)
       if (outcome === 'success')
@@ -434,6 +447,8 @@ const accountViewFixture = ({
   }
   const api = load('src/core/platformAccount.ts', {
     './manualCookieReplacement': manualCookieReplacement,
+    './sync/webdavCookieIntent': { cookieIntentPatch: () => ({}), currentCookieIntent: () => undefined, renewalCookieIntentPatch: () => ({}) },
+    '@/utils/wyCookieNativeSync': { enqueueWyCookieNativeSync() {} },
     '@/core/platformPlaylistSession': {},
     '@react-native-async-storage/async-storage': {
       getItem: async () => cached ? JSON.stringify({ tx: { cookieHash: original, status: 'valid', profile: cached } }) : null,
@@ -570,7 +585,10 @@ test('logout with no prior Cookie cancels pending manual first login without any
   assert.equal(q.saved(), '')
   const myPage = readFileSync(new URL('../../src/screens/Home/Vertical/MyPage.tsx', import.meta.url), 'utf8')
   const qqWebLogin = readFileSync(new URL('../../src/components/QQWebLoginModal.tsx', import.meta.url), 'utf8')
-  assert.match(myPage, /cancelManualCookieReplacement\(item.id\)\s*updateSetting\(\{ \[cookieKey\]: '' \}/)
+  assert.match(myPage, /onEdited=\{\(\) => cancelManualCookieReplacement\(sheetPlatform\)\}/)
+  assert.match(myPage, /replaceManualPlatformCookie\(\s*sheetPlatform,\s*text,\s*sheetPlatform === 'wy' \? enqueueWyCookieNativeSync : undefined/)
+  assert.doesNotMatch(myPage, /updateSetting\(\{ 'common\.(?:wy|tx)_cookie': text \}/)
+  assert.match(myPage, /setPlatformSheetOpen\(true\)[\s\S]*onHide=\{\(\) => setPlatformSheetOpen\(false\)\}/)
   assert.match(qqWebLogin, /const handleLogout = async \(\) => \{\s*cancelManualCookieReplacement\('tx'\)/)
 })
 
@@ -1003,6 +1021,20 @@ test('web renewal uses the verified QQ request format and merges sparse or 72-ho
   assert.equal(renewed.get('keyExpiresIn'), '')
   assert.equal(renewed.get('key_expires_in'), '')
   assert.equal(qqRenewalDue(snakeCase.cookie, NOW + 258000 * 1000), true)
+  // Missing/malformed service issue time is not replaced by Date.now().
+  for (const issued of [undefined, 0, NOW, '170000000x', '1700000000.5']) {
+    expiryFields = { musickeyCreateTime: issued, keyExpiresIn: 259200 }
+    const unknownTime = await requestQQCredentialRenewal(original)
+    assert.equal(unknownTime.result, 'ok')
+    const unavailable = parseQQCookieCredential(unknownTime.cookie)
+    assert.equal(unavailable.get('psrf_musickey_createtime'), '')
+    assert.equal(unavailable.get('psrf_musickey_expiresAt'), '')
+    assert.equal(unavailable.get('key_expires_in'), '259200')
+    assert.equal(qqMusicKeyExpiry(unavailable), undefined)
+    assert.equal(qqRenewalDue(unknownTime.cookie, NOW + 2 * 86400000 - 1, NOW), false)
+    assert.equal(qqRenewalDue(unknownTime.cookie, NOW + 2 * 86400000, NOW), true)
+  }
+  expiryFields = {}
   assert.match(logs[0], /qq_refresh_reply status=key_received login=qq code=0/)
   assert.ok(logs[0].includes('old_key=' + expectedKeyId('fake-old')))
   assert.ok(logs[0].includes('received_key=' + expectedKeyId('fake-new')))
@@ -1799,7 +1831,7 @@ const playlistStore = (q, user, initial = [], platformMocks = {}) => {
         default: {
           getUserPlaylists: async () => [],
           getFavPlaylists: async () => ({ list: [] }),
-          getFavSongs: async () => ({ list: [] }),
+          getFavSongs: async () => ({ list: [], total: 0 }),
           getAllFavAlbums: async () => [],
           ...user,
         },
@@ -2180,13 +2212,9 @@ test('confirmed writes locally patch all matching linked replicas in order witho
     '@/store/player/state': { musicInfo: { pic: '' } },
     '@/components/common/ImageBackground': {},
     '@/core/common': {},
-    '@/utils/nativeModules/utils': {},
+    '@/utils/nativeModules/utils': { setImmersiveFullscreen() {}, setSystemBarsVisibility() {} },
     '@/core/platformPlaylists': { initPlatformUserData() {} },
     '@/store/list/state': { userList: [list, other, copy] },
-    '@/core/list': {
-      async getListMusics(id) { await pending.promise; return snapshots.get(id) },
-      async overwriteListMusics(id, next) { snapshots.set(id, next) },
-    },
     '@/core/playlistTrackChanges': trackChanges,
     '@/core/platformPlaylistSession': {
       capturePlaylistAccount: source => ({ source, accountVersion }),
@@ -2194,7 +2222,13 @@ test('confirmed writes locally patch all matching linked replicas in order witho
     },
     '@/utils/log': { log: { error() {} } },
     '@/utils/nativeModules/musicRecognition': {},
-  }, { global: { state_event: { on() {} }, app_event: { on: (key, cb) => events.set(key, cb) } } }).default
+  }, { global: { state_event: { on() {} }, app_event: { on: (key, cb) => events.set(key, cb) },
+    list_event: { async editListMusics(id, edit) {
+      await pending.promise
+      const next = edit(snapshots.get(id))
+      if (next) snapshots.set(id, next)
+    } },
+  } }).default
   await init({})
   const write = trackChanges.publishPlaylistTrackChanges
   const encode = id => snapshots.get(id).map(song => song.id).join(',')
@@ -2230,7 +2264,7 @@ test('Mine and add-song demand load only the current platform; same-account rene
         calls.push('tx-collected')
         return { list: [{ id: '11', isCollected: true }] }
       },
-      getFavSongs: async () => ({ list: [], hasMore: false }),
+      getFavSongs: async () => ({ list: [], total: 0, hasMore: false }),
       getAllFavAlbums: async () => [],
     },
     [],
@@ -2510,7 +2544,7 @@ test('foreground cold boot keeps the original QQ preload scope without blocking 
       '@/store/player/state': { __esModule: true, default: playing },
       '@/components/common/ImageBackground': {},
       '@/core/common': {},
-      '@/utils/nativeModules/utils': {},
+      '@/utils/nativeModules/utils': { setImmersiveFullscreen() {}, setSystemBarsVisibility() {} },
       '@/core/platformPlaylists': local,
       '@/store/list/state': {},
       '@/core/list': {},
@@ -2597,7 +2631,7 @@ test('opening Mine while cold QQ owned preload is pending joins it and loads col
       calls.push('collected')
       return { list: [{ id: '21', isCollected: true }] }
     },
-    getFavSongs: async () => { calls.push('likes'); return { list: [] } },
+    getFavSongs: async () => { calls.push('likes'); return { list: [], total: 0 } },
     getAllFavAlbums: async () => { calls.push('albums'); return [] },
   })
   const mine = mountMineDirectory(local)
@@ -2626,7 +2660,7 @@ test('a later Mine opening refreshes both directories, but only manual refresh r
       if (++calls.collected === 1) throw new Error('collections not available')
       return { list: [], total: 0 }
     },
-    getFavSongs: async () => { calls.likes++; return { list: [] } },
+    getFavSongs: async () => { calls.likes++; return { list: [], total: 0 } },
     getAllFavAlbums: async () => {
       if (++calls.albums === 1) throw new Error('albums not available')
       return []
@@ -2986,7 +3020,7 @@ test('a business-loaded owned QQ directory is reused by the SDK, and a song writ
     getUserPlaylists: async () => owned,
     getFavPlaylists: async () => ({ list: [{ id: '13', tid: 13, dirid: 80, isCollected: true }], total: 1 }),
     getAllFavAlbums: () => albumReply?.promise ?? Promise.resolve([]),
-    getFavSongs: () => likesReply?.promise ?? Promise.resolve({ list: [], hasMore: false }),
+    getFavSongs: () => likesReply?.promise ?? Promise.resolve({ list: [], total: 0, hasMore: false }),
   })
   await local.refreshPlatformPlaylists('tx')
   const sdk = pendingPlaylistWrite(q, local)
@@ -3087,7 +3121,7 @@ test('QQ directory confirmation, not a stale display flag, scopes direct writes 
   let likesRequests = 0
   const local = playlistStore(q, {
     getFavSongs: () => ++likesRequests === 1
-      ? Promise.resolve({ list: [], hasMore: false })
+      ? Promise.resolve({ list: [], total: 0, hasMore: false })
       : lateLikes.promise,
   })
   const sdk = pendingPlaylistWrite(q, local)
@@ -3230,12 +3264,74 @@ test('QQ likes preserve prior state if paging is incomplete and use the actual o
   }
 })
 
+test('QQ likes only clear prior state after a confirmed zero count', async () => {
+  for (const [metadata, confirmed] of [
+    [{ total_song_num: 0 }, true],
+    [{ songnum: '0' }, true],
+    [{ dirinfo: { songCount: 0 } }, true],
+    [{}, false],
+    [{ hasmore: 0 }, false],
+    ...[false, true, null, '', -1, 1.5, {}, 2 ** 53].flatMap((value) => [
+      [{ total_song_num: value }, false],
+      [{ dirinfo: { songCount: value } }, false],
+    ]),
+  ]) {
+    const q = harness()
+    const { sdk, offsets } = likesSdk(q, () => ({ songlist: [], ...metadata }))
+    const local = playlistStore(q, { getFavSongs: (...args) => sdk.getFavSongs(...args) })
+    local.state.tx_liked_song_ids.add('previous')
+    const attempt = local.refreshPlatformFavoriteSongs(local.capturePlaylistAccount('tx'))
+    if (confirmed) {
+      await attempt
+      assert.equal(local.state.tx_liked_song_ids.size, 0)
+    } else {
+      await assert.rejects(attempt, /获取喜欢歌曲失败/)
+      assert.deepEqual(Array.from(local.state.tx_liked_song_ids), ['previous'])
+    }
+    assert.deepEqual(offsets, [0])
+  }
+})
+
+test('QQ likes infer an extra page only when a full page has no conclusive count or pagination flag', async () => {
+  for (const [firstMetadata, nextMetadata, nextSize, expectedOffsets, finalCount] of [
+    [{}, {}, 15, [0, 100], 115],
+    [{ total_song_num: false }, {}, 15, [0, 100], 115],
+    [{}, {}, 0, [0, 100], 100],
+    [{ total_song_num: 100 }, {}, 15, [0], 100],
+    [{ hasmore: 0 }, {}, 15, [0], 100],
+    [{ total_song_num: 200 }, {}, 100, [0, 100], 200],
+  ]) {
+    const q = harness()
+    const { sdk, offsets } = likesSdk(q, (begin) => {
+      if (begin === 0) return { songlist: qqSongs(1, 100), ...firstMetadata }
+      assert.equal(begin, 100)
+      return { songlist: qqSongs(101, nextSize), ...nextMetadata }
+    })
+    const local = playlistStore(q, { getFavSongs: (...args) => sdk.getFavSongs(...args) })
+    await local.refreshPlatformFavoriteSongs(local.capturePlaylistAccount('tx'))
+    assert.deepEqual(offsets, expectedOffsets)
+    assert.equal(local.state.tx_liked_song_ids.size, finalCount)
+  }
+})
+
+test('QQ likes reject an empty next page promised by a pagination flag, even without a total', async () => {
+  const q = harness()
+  const { sdk, offsets } = likesSdk(q, (begin) => begin === 0
+    ? { songlist: qqSongs(1, 100), hasmore: '1' }
+    : { songlist: [], hasmore: 0 })
+  const local = playlistStore(q, { getFavSongs: (...args) => sdk.getFavSongs(...args) })
+  local.state.tx_liked_song_ids.add('previous')
+  await assert.rejects(local.refreshPlatformFavoriteSongs(local.capturePlaylistAccount('tx')), /获取喜欢歌曲失败/)
+  assert.deepEqual(Array.from(local.state.tx_liked_song_ids), ['previous'])
+  assert.deepEqual(offsets, [0, 100])
+})
+
 test('a partial QQ/KG likes write preserves confirmed changes and runs no auto likes reload', async () => {
   const q = harness()
   let qqReads = 0
   let kgReads = 0
   const local = playlistStore(q, {
-    getFavSongs: async () => { qqReads++; return { list: [] } },
+    getFavSongs: async () => { qqReads++; return { list: [], total: 0 } },
   }, [], {
     settings: { 'common.kg_cookie': 'userid=7; token=test' },
     kg: { getUserPlaylists: async () => { kgReads++; return { success: true, data: { createdList: [], collectedList: [] } } } },
@@ -3253,7 +3349,9 @@ test('a partial QQ/KG likes write preserves confirmed changes and runs no auto l
   assert.equal(kgReads, 0)
   assert.ok(local.state.tx_liked_song_ids.has('42'))
   assert.equal(local.state.kg_liked_song_ids.size, 0)
-  const modal = readFileSync(new URL('../../src/components/MusicMultiAddModal/MusicMultiAddModal.tsx', import.meta.url), 'utf8')
+  const multi = readFileSync(new URL('../../src/components/MusicMultiAddModal/MusicMultiAddModal.tsx', import.meta.url), 'utf8')
+  assert.match(multi, /export\s*\{\s*default,[\s\S]*?from ['"]\.\.\/MusicAddModal\/MusicAddModal['"]/)
+  const modal = readFileSync(new URL('../../src/components/MusicAddModal/MusicAddModal.tsx', import.meta.url), 'utf8')
   assert.doesNotMatch(modal, /refreshPlatformFavoriteSongs/)
   assert.doesNotMatch(modal, /notifyPlaylistDetailChanged/)
   assert.match(modal, /publishPlaylistTrackChanges\(\{ source: 'tx', listId: toListId, likes, added \}\)/)
@@ -3263,6 +3361,7 @@ test('a partial QQ/KG likes write preserves confirmed changes and runs no auto l
 test('KG batch API distinguishes all, partial, explicit zero, and unknown confirmations', async () => {
   let info
   const { addSongsToPlaylist } = load('src/utils/musicSdk/kg/utils/api.ts', {
+    '@/utils/request': {},
     axios: async () => ({ data: { status: 1, data: { info } } }),
     'react-native-quick-md5': { stringMd5: () => 'fake-hash' },
     '@craftzdog/react-native-buffer': { Buffer },
@@ -3401,7 +3500,7 @@ test('QQ own favorites force the initial filled display; a cold read cannot reve
 test('QQ heart shows the intent immediately and 50 taps at 200 ms never write an unchanged state', async () => {
   const writes = []
   const f = await likeActionHarness(undefined, {
-    getFavSongs: async () => ({ list: [], hasMore: false }),
+    getFavSongs: async () => ({ list: [], total: 0, hasMore: false }),
     likeSong: async (...args) => { writes.push(args); return true },
   })
   await f.refreshPlatformFavoriteSongs(f.capturePlaylistAccount('tx'))
@@ -3431,7 +3530,7 @@ test('QQ heart keeps the last intent while a write is in flight and waits before
   const writes = []
   const first = pause()
   const f = await likeActionHarness(undefined, {
-    getFavSongs: async () => ({ list: [], hasMore: false }),
+    getFavSongs: async () => ({ list: [], total: 0, hasMore: false }),
     likeSong: async (...args) => {
       writes.push(args)
       if (writes.length === 1) await first.promise
@@ -3460,7 +3559,7 @@ test('QQ heart keeps the last intent while a write is in flight and waits before
 test('QQ heart rolls the display back on write failure without retrying', async () => {
   const writes = []
   const f = await likeActionHarness(undefined, {
-    getFavSongs: async () => ({ list: [], hasMore: false }),
+    getFavSongs: async () => ({ list: [], total: 0, hasMore: false }),
     likeSong: async (...args) => { writes.push(args); throw new Error('write failed') },
   })
   const song = { source: 'tx', id: 'tx_Heart44', meta: { id: '44', songId: 'Heart44' } }
@@ -3478,7 +3577,7 @@ test('QQ heart rolls the display back on write failure without retrying', async 
 test('QQ pending heart does not leak into a new account even for the same song', async () => {
   const writes = []
   const f = await likeActionHarness(undefined, {
-    getFavSongs: async () => ({ list: [], hasMore: false }),
+    getFavSongs: async () => ({ list: [], total: 0, hasMore: false }),
     likeSong: async (...args) => { writes.push(args); return true },
   })
   const song = { source: 'tx', meta: { id: '45', songId: 'Heart45' } }
@@ -3662,8 +3761,10 @@ test('an ordinary WY playlist with the favorite title cannot send confirmed writ
   assert.equal(local.isOwnFavoriteList(account, 'wy__17'), true)
   assert.equal(local.isOwnFavoriteList(account, 'wy__18'), false)
   assert.equal(local.isOwnFavoriteList(account, 'wy__19'), false)
+  const multi = readFileSync(new URL('../../src/components/MusicMultiAddModal/MusicMultiAddModal.tsx', import.meta.url), 'utf8')
+  assert.match(multi, /export\s*\{\s*default,[\s\S]*?from ['"]\.\.\/MusicAddModal\/MusicAddModal['"]/)
   for (const path of [
-    'MusicAddModal/MusicAddModal.tsx', 'MusicMultiAddModal/MusicMultiAddModal.tsx', 'OnlineList/index.tsx',
+    'MusicAddModal/MusicAddModal.tsx', 'OnlineList/index.tsx',
   ]) {
     const text = readFileSync(new URL('../../src/components/' + path, import.meta.url), 'utf8')
     assert.match(text, /isOwnFavoriteList\(account,/)

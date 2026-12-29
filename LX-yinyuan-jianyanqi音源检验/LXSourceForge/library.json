@@ -1,0 +1,215 @@
+{
+ "schema": 1,
+ "libraryVersion": "2026.12.28.2",
+ "updateUrl": "https://raw.githubusercontent.com/pojianhuaidao/LX-yinyuan-jianyanqi/main/LXSourceForge/library.json|https://cdn.jsdelivr.net/gh/pojianhuaidao/LX-yinyuan-jianyanqi@main/LXSourceForge/library.json",
+ "selfUpdate": {
+  "manifestUrl": "https://raw.githubusercontent.com/pojianhuaidao/LX-yinyuan-jianyanqi/main/LXSourceForge/manifest.json|https://cdn.jsdelivr.net/gh/pojianhuaidao/LX-yinyuan-jianyanqi@main/LXSourceForge/manifest.json"
+ },
+ "blocks": [
+  {
+   "id": "kxh",
+   "name": "K×H测试",
+   "version": "1.7.17",
+   "file": "洛雪音源6.js",
+   "tier": "core",
+   "status": "alive",
+   "note": "实测分档调度，脚本内不降级",
+   "platforms": [
+    "wy",
+    "tx",
+    "kw",
+    "kg",
+    "mg"
+   ]
+  },
+  {
+   "id": "helloworld",
+   "name": "𝖧౿ᥣᥣ𝗈 Ԝ𝗈𝗋ᥣᑯ",
+   "version": "260925",
+   "file": "洛雪音源14.js",
+   "tier": "core",
+   "status": "alive",
+   "note": "",
+   "platforms": [
+    "wy",
+    "tx"
+   ]
+  },
+  {
+   "id": "hyw",
+   "name": "HYWmusic_公益版",
+   "version": "v1.3.0",
+   "file": "洛雪音源15.js",
+   "tier": "free",
+   "status": "alive",
+   "note": "v1.6.2 起移除其自带更新检查",
+   "platforms": [
+    "kw",
+    "tx",
+    "wy"
+   ]
+  },
+  {
+   "id": "light",
+   "name": "轻量音源（四平台多源并行）",
+   "version": "2.1.0",
+   "file": "洛雪音源18.js",
+   "tier": "lite",
+   "status": "alive",
+   "note": "竞速型",
+   "platforms": [
+    "tx",
+    "wy"
+   ]
+  },
+  {
+   "id": "hei",
+   "name": "Hei Music聚合源",
+   "version": "v2.2.2",
+   "file": "洛雪音源19.js",
+   "tier": "core",
+   "status": "alive",
+   "note": "v1.6.2 起面板通道置空、更新检查停用",
+   "platforms": [
+    "wy",
+    "tx",
+    "kw",
+    "kg",
+    "mg"
+   ]
+  },
+  {
+   "id": "suyin",
+   "name": "溯音音源",
+   "version": "v1",
+   "file": "seg_00.js",
+   "tier": "core",
+   "status": "alive",
+   "note": "",
+   "platforms": [
+    "tx",
+    "wy",
+    "kw",
+    "mg"
+   ]
+  },
+  {
+   "id": "fcdao",
+   "name": "非常刀",
+   "version": "v4",
+   "file": "seg_17.js",
+   "tier": "core",
+   "status": "alive",
+   "note": "多源聚合",
+   "platforms": [
+    "wy",
+    "tx",
+    "kw",
+    "kg",
+    "mg"
+   ]
+  }
+ ],
+ "endpoints": [
+  {
+   "host": "103.79.184.97",
+   "path": "/api/music/url",
+   "status": "alive",
+   "note": "kg/wy/kw 主节点"
+  },
+  {
+   "host": "23.254.145.153",
+   "path": "/api/music/url",
+   "status": "alive",
+   "note": "10379 备用节点，kw 直链更稳"
+  },
+  {
+   "host": "mcp.nianxinxz.com",
+   "path": "/share/ceshi/wy.php",
+   "status": "alive",
+   "note": "念心网易 lossless"
+  },
+  {
+   "host": "music-api.gdstudio.xyz",
+   "path": "/api.php",
+   "status": "alive",
+   "note": "仅 netease"
+  },
+  {
+   "host": "api.vkeys.cn",
+   "path": "/v2/music/tencent",
+   "status": "degraded",
+   "note": "需浏览器 UA，限流"
+  },
+  {
+   "host": "car-er.kuwo.cn",
+   "path": "/",
+   "status": "alive",
+   "note": "酷我真 320k 直链"
+  }
+ ],
+ "rules": {
+  "dangerTokens": [
+   "child_process",
+   "execSync",
+   "spawnSync",
+   "shutdown /s",
+   "shutdown.exe",
+   "reg add",
+   "taskkill"
+  ],
+  "updateTokens": [
+   "updateAlert",
+   "api/releases",
+   "check_update",
+   "updateUrl",
+   "checkUpdate"
+  ],
+  "reportTokens": [
+   "report_url",
+   "report.php",
+   "ipinfo.io",
+   "ipify",
+   "client_ip",
+   "deviceFp",
+   "count.php"
+  ]
+ },
+ "discover": {
+  "maxFiles": 40,
+  "maxPerRepo": 6,
+  "maxKB": 900,
+  "repos": [
+   "pdone/lx-music-source@main",
+   "Huibq/keep-alive@master",
+   "guoyue2010/lxmusic-@main",
+   "Macrohard0001/lx-ikun-music-sources@main",
+   "wzh15802/lxmusic@main",
+   "ZxwyWebSite/lx-source@main",
+   "hebijunge/musicfree-plugins@master",
+   "skxingyu/lx_music-@main",
+   "xzh767/lxmusic-source-all@main",
+   "lyswhut/lx-music-source@master",
+   "cdyUuu/lx-music-xinghai-source@main",
+   "piko017/-LX-luoxue_yinyuan@master",
+   "liuyunss/LX-source@master",
+   "hwxlikemi/lxs@main",
+   "LuoXiaohei-2025/LX-music-collection@main",
+   "7878gyc/gdstudio-lx-source@main",
+   "a97083435/lxmusic-source@main",
+   "Linmord/ypm-plugin-lingaiyuelx@master",
+   "DreamDZL/iMusic@main",
+   "Sanmmz/fnos_music_ext@main",
+   "cc2415/lx-custom-music-source@main",
+   "raclen/AnhePlayer-Desktop@main",
+   "HFPlayAI/LX-N-MUSIC-PLUS@main",
+   "kayee0212/lx-music-yinyuan@main",
+   "zlyon/lx-hunter@main",
+   "workroom2008/trackferry@feature/trackferry-plus",
+   "jiajia2222/Moumusic@main",
+   "OneAlpaca0/lx-music@main",
+   "wangxanshen/lx-music-source@main",
+   "LXJ-George666/LXMusic-Yinyuan@main"
+  ]
+ }
+}

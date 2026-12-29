@@ -1,51 +1,30 @@
-import { useState } from 'react'
-import { View } from 'react-native'
-import { useTheme } from '@/store/theme/hook'
-import Text from '../PopupText'
 import { useSettingValue } from '@/store/setting/hook'
-import Slider, { type SliderProps } from '@/components/common/Slider'
 import { updateSetting } from '@/core/common'
 import { useI18n } from '@/lang'
-import styles from './style'
+import SliderRow from '../components/SliderRow'
 
-const CoverRadius = () => {
-  const theme = useTheme()
+const MIN = 0
+const MAX = 40
+const STEP = 2
+
+const pad2 = (value: number) => String(Math.round(value)).padStart(2, '0')
+
+export default () => {
   const coverRadius = useSettingValue('playDetail.style.coverRadius')
-  const [sliderRadius, setSliderRadius] = useState(coverRadius)
-  const [isSliding, setSliding] = useState(false)
   const t = useI18n()
 
-  const handleSlidingStart: SliderProps['onSlidingStart'] = () => {
-    setSliding(true)
-  }
-  const handleValueChange: SliderProps['onValueChange'] = (value) => {
-    setSliderRadius(value)
-  }
-  const handleSlidingComplete: SliderProps['onSlidingComplete'] = (value) => {
-    setSliding(false)
-    if (coverRadius == value) return
-    updateSetting({ 'playDetail.style.coverRadius': value })
-  }
-
   return (
-    <View style={styles.container}>
-      <Text>{t('play_detail_setting_cover_radius')}</Text>
-      <View style={styles.content}>
-        <Text style={styles.label} color={theme['c-font-label']}>
-          {isSliding ? sliderRadius : coverRadius}
-        </Text>
-        <Slider
-          minimumValue={0}
-          maximumValue={40}
-          onSlidingComplete={handleSlidingComplete}
-          onValueChange={handleValueChange}
-          onSlidingStart={handleSlidingStart}
-          step={2}
-          value={coverRadius}
-        />
-      </View>
-    </View>
+    <SliderRow
+      label={t('play_detail_setting_cover_radius')}
+      value={coverRadius}
+      min={MIN}
+      max={MAX}
+      step={STEP}
+      formatValue={(value) => `${pad2(value)}px`}
+      onCommit={(value) => {
+        if (coverRadius === value) return
+        updateSetting({ 'playDetail.style.coverRadius': value })
+      }}
+    />
   )
 }
-
-export default CoverRadius

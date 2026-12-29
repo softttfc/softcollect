@@ -11,6 +11,11 @@ export const sources = [
 
 export type SourceId = (typeof sources)[number]['id']
 
+export const SOURCE_IGNORED_QUALITIES: Partial<Record<SourceId, readonly string[]>> = {
+  mg: ['master', 'atmos_plus', 'atmos'],
+  qs: ['atmos_plus'],
+}
+
 export const qualityLevels = [
   'master',
   'atmos_plus',
@@ -68,7 +73,7 @@ export const RATE_LIMIT_ERROR_KEYWORDS = [
   '请求过于频繁',
 ]
 
-export const SIZE_ERROR_MB = 0
+export const SIZE_ERROR_MB = 0.05
 
 export const QUALITY_LABELS: Record<string, string> = {
   master: 'Master',
@@ -99,7 +104,7 @@ export const DEFAULT_KEYWORDS: SourceKeywords = {
   tx: '晴天',
   wy: '再也没有',
   mg: '晴天',
-  qs: '晴天',
+  qs: 'Baby 贾斯汀比伯',
 }
 
 export const DEFAULT_SETTINGS: TestSettings = {
@@ -110,6 +115,7 @@ export const DEFAULT_SETTINGS: TestSettings = {
   testMode: 'single',
   testSpeed: 'parallel',
   searchMode: 'name',
+  testRule: 'ignore',
 }
 
 export const parseTimeoutMs = (value: string, fallback: number): number => {

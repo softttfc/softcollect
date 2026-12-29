@@ -1,15 +1,13 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { View } from 'react-native'
 
-import SubTitle from '../../components/SubTitle'
-import Button from '../../components/Button'
-import Text from '@/components/common/Text'
-import CheckBoxItem from '../../components/CheckBoxItem'
 import { useI18n } from '@/lang'
 import type { Message } from '@/lang'
-import { useTheme } from '@/store/theme/hook'
 import { toast } from '@/utils/tools'
 import { getData, saveData } from '@/plugins/storage'
+import { useAk } from '../../prts/useAk'
+import AkButton from '../../prts/AkButton'
+import CheckGrid, { type CheckGridItem } from './CheckGrid'
 import ListImportExport, { type ListImportExportType } from './ListImportExport'
 
 const SELECTION_STORAGE_KEY = 'backup_part_selection'
@@ -17,36 +15,42 @@ const SELECTION_STORAGE_KEY = 'backup_part_selection'
 const INITIAL_SELECTION: LX.ConfigFile.BackupSelection = {
   lists: true,
   playStats: true,
-  downloadTasks: true,
+  downloadTasks: false,
   settings: true,
+  userApis: true,
   themes: true,
   images: true,
   cookies: false,
-  webAccounts: true,
+  webAccounts: false,
 }
 
 const OPTIONS: Array<{
   key: keyof LX.ConfigFile.BackupSelection
   label: keyof Message
+  labelEn: string
 }> = [
-  { key: 'lists', label: 'setting_backup_option_lists' },
-  { key: 'playStats', label: 'setting_backup_option_play_stats' },
-  { key: 'downloadTasks', label: 'setting_backup_option_download_tasks' },
-  { key: 'settings', label: 'setting_backup_option_settings' },
-  { key: 'themes', label: 'setting_backup_option_themes' },
-  { key: 'images', label: 'setting_backup_option_images' },
-  { key: 'cookies', label: 'setting_backup_option_cookies' },
-  { key: 'webAccounts', label: 'setting_backup_option_web_accounts' },
+  { key: 'lists', label: 'setting_backup_option_lists', labelEn: 'lists' },
+  { key: 'playStats', label: 'setting_backup_option_play_stats', labelEn: 'stats' },
+  { key: 'settings', label: 'setting_sync_webdav_system_settings', labelEn: 'config' },
+  { key: 'userApis', label: 'setting_sync_webdav_custom_sources', labelEn: 'sources' },
+  { key: 'themes', label: 'setting_backup_option_themes', labelEn: 'theme' },
+  { key: 'images', label: 'setting_backup_option_images', labelEn: 'images' },
+  { key: 'cookies', label: 'setting_backup_option_cookies', labelEn: 'cookie' },
 ]
 
 let cachedSelection: LX.ConfigFile.BackupSelection | null = null
 const selectionReady = getData<LX.ConfigFile.BackupSelection>(SELECTION_STORAGE_KEY)
-  .then((saved) => (cachedSelection = { ...INITIAL_SELECTION, ...(saved ?? {}) }))
+  .then((saved) => (cachedSelection = {
+    ...INITIAL_SELECTION,
+    ...(saved ?? {}),
+    downloadTasks: false,
+    userApis: saved?.userApis ?? saved?.settings ?? INITIAL_SELECTION.userApis,
+  }))
   .catch(() => (cachedSelection = { ...INITIAL_SELECTION }))
 
 export default memo(() => {
   const t = useI18n()
-  const theme = useTheme()
+  const { s } = useAk()
   const listImportExportRef = useRef<ListImportExportType>(null)
   const [selection, setSelection] = useState(cachedSelection)
 
@@ -77,61 +81,47 @@ export default memo(() => {
     listImportExportRef.current?.[action](selection)
   }
 
+  const items: CheckGridItem[] = OPTIONS.map((option) => ({
+    key: option.key,
+    label: t(option.label),
+    labelEn: option.labelEn,
+    value: selection[option.key],
+    onChange: (check) => toggle(option.key, check),
+  }))
+
   return (
     <>
-      <SubTitle title={t('setting_backup_part')}>
-        <View style={styles.options}>
-          {OPTIONS.map((option, index) => (
-            <View key={option.key} style={[styles.option, index % 2 === 1 && styles.optionSecond]}>
-              <CheckBoxItem
-                check={selection[option.key]}
-                onChange={(check) => toggle(option.key, check)}
-              >
-                <Text numberOfLines={1} ellipsizeMode="tail" style={styles.optionLabel}>
-                  {t(option.label)}
-                </Text>
-              </CheckBoxItem>
-            </View>
-          ))}
+      <CheckGrid items={items} />
+
+      <View style={{ flexDirection: 'row', paddingHorizontal: s(12), paddingVertical: s(5) }}>
+        <View style={{ flex: 1, marginRight: s(8) }}>
+          <AkButton
+            size="md"
+            stretch
+            accessibilityLabel={t('setting_backup_part_import_list')}
+            onPress={() => {
+              run('import')
+            }}
+          >
+            {t('setting_backup_part_import_list')}
+          </AkButton>
         </View>
-        <Text style={styles.tip} size={12} color={theme['c-font-label']}>
-          {t('setting_backup_all_tip')}
-        </Text>
-        <View style={styles.actions}>
-          <Button onPress={() => run('import')}>{t('setting_backup_part_import_list')}</Button>
-          <Button onPress={() => run('export')}>{t('setting_backup_part_export_list')}</Button>
+        <View style={{ flex: 1 }}>
+          <AkButton
+            size="md"
+            stretch
+            variant="primary"
+            accessibilityLabel={t('setting_backup_part_export_list')}
+            onPress={() => {
+              run('export')
+            }}
+          >
+            {t('setting_backup_part_export_list')}
+          </AkButton>
         </View>
-      </SubTitle>
+      </View>
+
       <ListImportExport ref={listImportExportRef} />
     </>
   )
-})
-
-const styles = StyleSheet.create({
-  options: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginLeft: -25,
-    marginBottom: 2,
-  },
-  option: {
-    width: '50%',
-    minHeight: 30,
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  optionSecond: {
-    width: '70%',
-    marginLeft: '-20%',
-  },
-  optionLabel: {
-    flexShrink: 1,
-  },
-  tip: {
-    marginBottom: 12,
-  },
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
 })

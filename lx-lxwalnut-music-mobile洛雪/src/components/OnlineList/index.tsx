@@ -45,6 +45,7 @@ import { updateWySubscribedPlaylistTrackCount } from '@/store/user/action.ts'
 import { publishPlaylistTrackChanges } from '@/core/playlistTrackChanges'
 import commonState from '@/store/common/state'
 import songlistState from '@/store/songlist/state'
+import listState from '@/store/list/state'
 import { useSettingValue } from '@/store/setting/hook.ts'
 import SimilarSongsModal, { type SimilarSongsModalType } from '@/components/SimilarSongsModal'
 import { SelectionUiContext, type SelectionUi } from '@/components/Selection/SelectionContext'
@@ -87,6 +88,7 @@ export interface OnlineListProps {
    * list is pulled first (shared `ensureFullList`) and then everything is selected.
    */
   onEnsureAll?: () => Promise<LX.Music.MusicInfoOnline[] | null | undefined>
+  onRemoveMusic?: (ids: string[]) => void | Promise<void>
 }
 
 export interface OnlineListType {
@@ -129,6 +131,7 @@ export default forwardRef<OnlineListType, OnlineListProps>(
       cardStyle,
       selectionActionsInHeader = false,
       onEnsureAll,
+      onRemoveMusic,
       onChangePosition,
       onToggleSource,
     },
@@ -281,6 +284,19 @@ export default forwardRef<OnlineListType, OnlineListProps>(
       }
     }
 
+    const canMove = useLocalData && !!listId && listState.allList.some(({ id }) => id === listId)
+    const openMoveModal = (
+      musicInfo: LX.Music.MusicInfoOnline,
+      selectedList: LX.Music.MusicInfoOnline[]
+    ) => {
+      if (!useLocalData || !listId || !listState.allList.some(({ id }) => id === listId)) return
+      if (selectedList.length) {
+        listMusicMultiAddRef.current?.show({ selectedList, listId, isMove: true })
+      } else {
+        listMusicAddRef.current?.show({ musicInfo, listId, isMove: true })
+      }
+    }
+
     const handleShowArtist = (info: SelectInfo) => {
       const componentId =
         componentId_raw ?? commonState.componentIds[commonState.componentIds.length - 1]?.id!
@@ -297,9 +313,21 @@ export default forwardRef<OnlineListType, OnlineListProps>(
     }, [])
     const handleRemoveMusic = useCallback(
       (info: SelectInfo) => {
-        if (!listId) return
-
         const musicInfos = info.selectedList.length ? info.selectedList : [info.musicInfo]
+
+        if (onRemoveMusic) {
+          const ids = musicInfos.map((m) => m.id)
+          void Promise.resolve(onRemoveMusic(ids))
+            .then(() => {
+              toast(t('list_edit_action_tip_remove_success'))
+              hancelExitSelect()
+            })
+            .catch((err) => {
+              toast('移除失败: ' + (err?.message ?? err))
+            })
+          return
+        }
+        if (!listId) return
 
         if (useLocalData) {
           const localListId = songlistState.listDetailInfo.id
@@ -474,7 +502,7 @@ export default forwardRef<OnlineListType, OnlineListProps>(
           toast('不支持的操作')
         }
       },
-      [listId, hancelExitSelect, t, kgCookie, useLocalData]
+      [listId, hancelExitSelect, t, kgCookie, useLocalData, onRemoveMusic]
     )
 
     const selectedListForActions = getSelectedList()
@@ -509,6 +537,14 @@ export default forwardRef<OnlineListType, OnlineListProps>(
             listId: '',
             isMove: false,
           })
+        },
+      },
+      {
+        key: 'move',
+        label: t('move_to'),
+        hidden: !hasSelection || !canMove,
+        onPress: () => {
+          if (hasSelection) openMoveModal(selectedListForActions[0], selectedListForActions)
         },
       },
       {
@@ -618,6 +654,9 @@ export default forwardRef<OnlineListType, OnlineListProps>(
               handleShare(info.musicInfo)
             }}
             onAdd={handleAddMusic}
+            onMove={
+              canMove ? (info) => openMoveModal(info.musicInfo, info.selectedList) : undefined
+            }
             onRemove={handleRemoveMusic}
             onArtistDetail={handleShowArtist}
             onAlbumDetail={handleShowAlbum}

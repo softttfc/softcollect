@@ -145,7 +145,6 @@ export default memo(
               size={0.7}
             />
           </View>
-          {/* 2026-12-03: 与"允许显示更新弹窗"同行；小屏放不下时整个自动更新项换到下一行。 */}
           <View style={styles.switchItem}>
             <CheckBox
               check={autoUpdate}

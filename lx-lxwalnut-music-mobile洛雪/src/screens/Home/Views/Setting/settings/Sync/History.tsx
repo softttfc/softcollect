@@ -2,8 +2,9 @@ import { memo, useRef, useState, useCallback, useImperativeHandle, forwardRef } 
 import { View, TouchableOpacity, ScrollView } from 'react-native'
 import { Icon } from '@/components/common/Icon'
 
-import Button from '../../components/Button'
-import { getSyncHostHistory, removeSyncHostHistory, setSyncHost } from '@/plugins/sync/data'
+import AkButton from '../../prts/AkButton'
+import { useAk } from '../../prts/useAk'
+import { getSyncHostHistory, removeSyncHostHistory } from '@/plugins/sync/data'
 import Popup, { type PopupType } from '@/components/common/Popup'
 import { BorderWidths } from '@/theme'
 import Text from '@/components/common/Text'
@@ -121,6 +122,7 @@ const HistoryList = forwardRef<HistoryListType, HistoryListProps>(({ onSelect },
 
 export default memo(({ setHost }: { setHost: (host: string) => void }) => {
   const t = useI18n()
+  const { s } = useAk()
   const isEnableSync = useSettingValue('sync.enable')
   const listRef = useRef<HistoryListType>(null)
 
@@ -130,15 +132,14 @@ export default memo(({ setHost }: { setHost: (host: string) => void }) => {
 
   const handleSelect = (item: SyncHistoryItem) => {
     setHost(item)
-    void setSyncHost(item)
   }
 
   return (
     <>
-      <View style={styles.btn}>
-        <Button disabled={isEnableSync} onPress={showPopup}>
+      <View style={{ flexDirection: 'row', paddingHorizontal: s(12), paddingTop: s(2), paddingBottom: s(12) }}>
+        <AkButton size="sm" variant="ghost" disabled={isEnableSync} onPress={showPopup}>
           {t('setting_sync_history')}
-        </Button>
+        </AkButton>
       </View>
       <HistoryList ref={listRef} onSelect={handleSelect} />
     </>
@@ -146,11 +147,6 @@ export default memo(({ setHost }: { setHost: (host: string) => void }) => {
 })
 
 const styles = createStyle({
-  btn: {
-    flexDirection: 'row',
-    marginLeft: 25,
-    marginBottom: 15,
-  },
   tipText: {
     textAlign: 'center',
     marginTop: 15,

@@ -1,9 +1,5 @@
 import { createHttpFetch } from './util'
 
-// Search suggestions for Kugou. Ported from Q-music (android) 0.4.43.
-// Endpoint verified reachable 2026-12-02: the response is
-// { error_code: 0, data: [{ RecordDatas: [{ HintInfo }, ...] }] } and the local
-// createHttpFetch() unwraps `body.data`, so we read from `body[0].RecordDatas`.
 export default {
   requestObj: null,
   cancelTipSearch() {

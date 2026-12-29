@@ -1,8 +1,5 @@
 import { httpFetch } from '../../request'
 
-// Bilibili search suggestions. Same rule as Q-music (android):
-// GET s.search.bilibili.com/main/suggest -> result.tag[].value, dedup, first 10.
-// Endpoint verified reachable 2026-12-02.
 const HEADERS = {
   'user-agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/89.0.4389.90 Safari/537.36',

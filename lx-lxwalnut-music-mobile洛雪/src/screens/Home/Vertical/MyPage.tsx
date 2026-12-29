@@ -20,11 +20,12 @@ import {
   Animated as RNAnimated,
   FlatList,
   Modal,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  TouchableOpacity,
   useWindowDimensions,
+  TouchableOpacity,
   View,
   type ListRenderItem,
 } from 'react-native'
@@ -47,6 +48,8 @@ import {
   usePlatformAccount,
   checkPlatformAccount,
   cancelManualCookieReplacement,
+  clearManualPlatformCookie,
+  saveManualPlatformCookie,
   type PlatformAccountView,
   type PlatformCookieStatus,
 } from '@/core/platformAccount'
@@ -73,9 +76,7 @@ import { recPlaylistNames, recSongsCache, saveSongsAsPlaylist } from '@/core/rec
 import { useRecommendationDay } from './recommendationDay'
 import { createPlaylistDirectoryRefresh } from './playlistDirectoryRefresh'
 
-import WyCookie from '@/screens/Home/Views/Setting/settings/Basic/WyCookie'
-import TxCookie from '@/screens/Home/Views/Setting/settings/Basic/TxCookie'
-import KgCookie from '@/screens/Home/Views/Setting/settings/Basic/KgCookie'
+import { enqueueWyCookieNativeSync } from '@/screens/Home/Views/Setting/settings/Basic/WyCookie'
 import SerpApiKey from '@/screens/Home/Views/Setting/settings/Basic/SerpApiKey'
 import Text from '@/components/common/Text'
 import Input from '@/components/common/Input'
@@ -105,6 +106,10 @@ import {
 } from './platformUserData'
 import { useBottomPlayerSafePadding } from '@/hooks/useBottomPlayerSafePadding'
 import PageTopBar from './PageTopBar'
+import AnimatedSlideUpPanel, {
+  type AnimatedSlideUpPanelType,
+} from '@/components/common/AnimatedSlideUpPanel'
+import { SheetCard, SheetFrame, SheetRow, useSheetPalette } from '@/components/common/menu/sheetKit'
 
 import { MINE } from '@/theme/sectionMetrics'
 import { useHorizontalMode } from '@/utils/hooks'
@@ -234,15 +239,20 @@ export default memo(
       if (__DEV__)
         console.log(`[UI][my_page] current_user=${source} (from setting common.myPageSource)`)
     }, [source])
-    const [configSource, setConfigSource] = useState<MyPageSource | null>(null)
+    const [sheetView, setSheetView] = useState<'list' | 'methods' | 'cookie'>('list')
     const [platformSheetOpen, setPlatformSheetOpen] = useState(false)
+    const [sheetPlatform, setSheetPlatform] = useState<Exclude<MyPageSource, 'local'> | null>(null)
+    const [cookieDraft, setCookieDraft] = useState('')
+    const [cookieSaving, setCookieSaving] = useState(false)
+    const { palette, s } = useSheetPalette()
+    const accountSheetRef = useRef<AnimatedSlideUpPanelType>(null)
 
     const navActiveId = useNavActiveId()
     const [onlineDetail, setOnlineDetail] = useState<OpenableOnlinePlaylist | null>(null)
     const currentOnlineDetail = onlineDetail?.isCurrent?.() === false ? null : onlineDetail
     const mineActive = isOnlinePlaylistNav(navActiveId) && !currentOnlineDetail && !mylistOpen
     useEffect(() => {
-      setPlatformSheetOpen(false)
+      accountSheetRef.current?.setVisible(false)
     }, [navActiveId])
     const platformData = usePlatformUserData(source)
     const wyCookie = useSettingValue('common.wy_cookie')
@@ -295,11 +305,10 @@ export default memo(
     }, [])
 
     const selectSource = (id: MyPageSource) => {
-      setPlatformSheetOpen(false)
       setSource(id)
     }
 
-    const SHEET_AVATAR_SIZE = 36
+    const SHEET_AVATAR_SIZE = 26
 
     const renderSourceAvatar = (id: MyPageSource) => {
       const size = SHEET_AVATAR_SIZE
@@ -346,16 +355,77 @@ export default memo(
       }
     }, [])
 
-    const handleAvatarLogin = (id: MyPageSource) => {
-      if (id === 'local') return
+    const openPlatformSheet = () => {
+      setSheetView('list')
+      setSheetPlatform(null)
+      setPlatformSheetOpen(true)
+      accountSheetRef.current?.setVisible(true)
+    }
+    const closePlatformSheet = () => {
+      accountSheetRef.current?.setVisible(false)
+    }
+    const openPlatformMethods = (id: Exclude<MyPageSource, 'local'>) => {
+      setSheetPlatform(id)
+      setSheetView('methods')
+    }
+    const startPlatformLogin = (kind: 'phone' | 'web') => {
+      const id = sheetPlatform
+      if (!id) return
       const event =
-        id === 'wy' ? 'showWyLoginChoice' : id === 'tx' ? 'showTxLoginChoice' : 'showKgWebLogin'
-      setPlatformSheetOpen(false)
+        kind === 'phone'
+          ? id === 'tx'
+            ? 'showTxPhoneLogin'
+            : 'showKgWebLogin'
+          : id === 'wy'
+            ? 'showWebLogin'
+            : id === 'tx'
+              ? 'showTxWebLogin'
+              : 'showKgWebLogin'
       if (loginTimerRef.current) clearTimeout(loginTimerRef.current)
       loginTimerRef.current = setTimeout(() => {
         loginTimerRef.current = null
         ;(global.app_event as any).emit(event)
       }, 120)
+    }
+    const openCookieEditor = () => {
+      const id = sheetPlatform
+      if (!id) return
+      cancelManualCookieReplacement(id)
+      setCookieDraft(id === 'wy' ? wyCookie : id === 'kg' ? kgCookie : txCookie)
+      setSheetView('cookie')
+    }
+    const handlePlatformLogout = async () => {
+      const id = sheetPlatform
+      if (!id) return
+      try {
+        const result = await clearManualPlatformCookie(
+          id,
+          id === 'wy' ? enqueueWyCookieNativeSync : undefined
+        )
+        if (result === 'saved') toast(t('logout_success'))
+        else if (result !== 'stale') toast(t('logout_failed'))
+      } catch {
+        toast(t('logout_failed'))
+      }
+    }
+    const handleSaveCookie = async () => {
+      const id = sheetPlatform
+      if (!id || cookieSaving) return
+      setCookieSaving(true)
+      try {
+        const result = await saveManualPlatformCookie(
+          id,
+          cookieDraft,
+          id === 'wy' ? enqueueWyCookieNativeSync : undefined
+        )
+        if (result === 'saved') toast(t('cookie_saved'))
+        else if (result === 'invalid') toast(t('cookie_invalid'))
+        else toast(t('cookie_validate_unavailable'))
+      } catch {
+        toast(t('cookie_validate_unavailable'))
+      } finally {
+        setCookieSaving(false)
+      }
     }
 
     useEffect(() => {
@@ -799,6 +869,8 @@ export default memo(
     )
 
     const { width: windowWidth, height: windowHeight } = useWindowDimensions()
+    const accountSheetHeight = Math.round(windowHeight * (sheetView === 'cookie' ? 0.58 : 0.42))
+    const cookieInputHeight = Math.max(140, Math.round(accountSheetHeight * 0.42))
     const onlineCardWidth = Math.round(
       (windowWidth - MINE.pagePaddingH * 2) * MINE.quickCard.widthRatio
     )
@@ -912,9 +984,8 @@ export default memo(
                   <TouchableOpacity
                     style={styles.userCardMain}
                     activeOpacity={0.8}
-                    onPress={() => setPlatformSheetOpen(true)}
+                    onPress={() => openPlatformSheet()}
                     accessibilityRole="button"
-                    accessibilityState={{ expanded: platformSheetOpen }}
                   >
                     {source === 'local' ? (
                       <TouchableOpacity activeOpacity={0.8} onPress={pickAvatar}>
@@ -1080,192 +1151,171 @@ export default memo(
           Keeping them outside the list mounts them as soon as the page opens.
         */}
         {listFooter}
-        <Modal
-          transparent
-          visible={platformSheetOpen}
-          animationType="fade"
-          onRequestClose={() => setPlatformSheetOpen(false)}
+        <AnimatedSlideUpPanel
+          ref={accountSheetRef}
+          onHide={() => setPlatformSheetOpen(false)}
+          inline
+          keyboardAware
+          backdropColor="rgba(0,0,0,0.5)"
+          height={accountSheetHeight}
         >
-          <TouchableOpacity
-            style={styles.sheetBackdrop}
-            activeOpacity={1}
-            onPress={() => setPlatformSheetOpen(false)}
+          <SheetFrame
+            title={
+              sheetView === 'list'
+                ? t('login_account_title')
+                : sheetView === 'cookie'
+                  ? t('cookie_label')
+                  : (MY_PAGE_SOURCES.find((item) => item.id === sheetPlatform)?.title ?? '')
+            }
+            onDragClose={closePlatformSheet}
+            fill
           >
-            <TouchableOpacity
-              activeOpacity={1}
-              onPress={() => {}}
-              style={[
-                styles.sheetPanel,
-                {
-                  backgroundColor: theme['c-music-bar'] || theme['c-page-base'],
-                  borderColor: theme['c-surface-border'],
-                },
-              ]}
+            <ScrollView
+              bounces={false}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              style={{ flex: 1 }}
+              contentContainerStyle={{ paddingBottom: 4 }}
             >
-              <ScrollView
-                bounces={false}
-                showsVerticalScrollIndicator={false}
-                style={{ maxHeight: Math.round(windowHeight * 0.72) }}
-                keyboardShouldPersistTaps="handled"
-              >
-                {MY_PAGE_SOURCES.map((item) => {
-                  const selected = item.id === source
-                  const isLocal = item.id === 'local'
-                  const account = isLocal
-                    ? null
-                    : accountMap[item.id as Exclude<MyPageSource, 'local'>]
-                  const loggedIn =
-                    account?.status === 'valid' ||
-                    account?.status === 'unchecked' ||
-                    account?.status === 'checking'
-                  return (
-                    <View key={item.id}>
-                      <View style={styles.switchOption}>
-                        <TouchableOpacity
-                          style={styles.switchAvatarBtn}
-                          activeOpacity={0.7}
-                          onPress={() => handleAvatarLogin(item.id)}
-                          accessibilityRole="button"
-                          accessibilityLabel={
-                            isLocal
-                              ? t('my_page_user_name')
-                              : t('platform_login_a11y', { name: item.title })
-                          }
-                        >
-                          {renderSourceAvatar(item.id)}
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={styles.switchOptionMeta}
-                          activeOpacity={0.72}
-                          onPress={() => selectSource(item.id)}
-                          accessibilityRole="button"
-                        >
-                          <Text
-                            size={14}
-                            style={selected ? styles.switchOptionBold : null}
-                            color={selected ? theme['c-primary'] : theme['c-font']}
-                            numberOfLines={1}
-                          >
-                            {isLocal ? t('my_page_user_name') : item.title}
-                          </Text>
-                          <Text size={12} color={theme['c-font-label']} numberOfLines={1}>
-                            {isLocal ? LOCAL_SUBTITLE : getStatusText(account!.status)}
-                          </Text>
-                        </TouchableOpacity>
-                        {isLocal ? null : (
-                          <TouchableOpacity
-                            style={[
-                              styles.loginBtn,
-                              {
-                                backgroundColor: surface.surface,
-                                borderColor: surface.border,
-                                borderWidth: StyleSheet.hairlineWidth,
-                              },
-                            ]}
-                            activeOpacity={0.7}
-                            onPress={() => handleAvatarLogin(item.id)}
-                            accessibilityRole="button"
-                          >
-                            <Text size={13} color={theme['c-primary']}>
-                              {loggedIn ? t('logged_in') : t('login')}
-                            </Text>
-                          </TouchableOpacity>
-                        )}
-                        {isLocal ? null : (
-                          <TouchableOpacity
-                            style={[
-                              styles.configToggle,
-                              {
-                                borderColor: surface.border,
-                                backgroundColor:
-                                  configSource === item.id ? theme['c-primary'] : 'transparent',
-                              },
-                            ]}
-                            activeOpacity={0.7}
-                            onPress={() =>
-                              setConfigSource(configSource === item.id ? null : item.id)
+              {sheetView === 'list'
+                ? MY_PAGE_SOURCES.map((item) => {
+                    const isLocal = item.id === 'local'
+                    const account = isLocal
+                      ? null
+                      : accountMap[item.id as Exclude<MyPageSource, 'local'>]
+                    const loggedIn =
+                      isLocal ||
+                      account?.status === 'valid' ||
+                      account?.status === 'unchecked' ||
+                      account?.status === 'checking'
+                    return (
+                      <View key={item.id} style={styles.sheetRowWrap}>
+                        <SheetCard>
+                          <SheetRow
+                            label={isLocal ? t('my_page_user_name') : item.title}
+                            icon={renderSourceAvatar(item.id)}
+                            onPress={() => {
+                              setSource(item.id)
+                              closePlatformSheet()
+                            }}
+                            trailing={
+                              isLocal ? null : (
+                                <Pressable
+                                  style={[
+                                    styles.accountLoginBtn,
+                                    {
+                                      backgroundColor: loggedIn ? palette.sheet : palette.accent,
+                                    },
+                                  ]}
+                                  onPress={() =>
+                                    openPlatformMethods(item.id as Exclude<MyPageSource, 'local'>)
+                                  }
+                                >
+                                  <Text
+                                    size={12.5}
+                                    color={loggedIn ? palette.fg3 : palette.accentFg}
+                                    style={loggedIn ? undefined : styles.accountLoginText}
+                                  >
+                                    {loggedIn ? '已登录' : '登录'}
+                                  </Text>
+                                </Pressable>
+                              )
                             }
-                            accessibilityRole="button"
-                            accessibilityLabel={t('platform_account_config', { name: item.title })}
-                          >
-                            <Text
-                              size={12}
-                              color={
-                                configSource === item.id
-                                  ? theme['c-on-primary']
-                                  : theme['c-font-label']
-                              }
-                            >
-                              CK
-                            </Text>
-                          </TouchableOpacity>
-                        )}
+                          />
+                        </SheetCard>
                       </View>
-                      {configSource === item.id ? (
-                        <View
-                          style={[
-                            styles.sheetConfig,
-                            { borderTopColor: theme['c-border-background'] },
-                          ]}
-                        >
-                          {item.id === 'wy' ? <WyCookie /> : null}
-                          {item.id === 'tx' ? <TxCookie /> : null}
-                          {item.id === 'kg' ? <KgCookie /> : null}
-                          {item.id === 'wy' ? <SerpApiKey /> : null}
-                          <View style={styles.sheetConfigActions}>
-                            <TouchableOpacity
-                              style={[
-                                styles.configBtn,
-                                {
-                                  backgroundColor: theme['c-primary'],
-                                  borderColor: theme['c-primary'],
-                                },
-                              ]}
-                              activeOpacity={0.7}
-                              onPress={() => {
-                                handleAvatarLogin(item.id)
-                              }}
-                            >
-                              <Text size={13} color={theme['c-on-primary']}>
-                                {t('go_login')}
-                              </Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              style={[
-                                styles.configBtn,
-                                {
-                                  backgroundColor: 'transparent',
-                                  borderColor: theme['c-border-background'],
-                                },
-                              ]}
-                              activeOpacity={0.7}
-                              onPress={() => {
-                                const cookieKey =
-                                  item.id === 'wy'
-                                    ? 'common.wy_cookie'
-                                    : item.id === 'tx'
-                                      ? 'common.tx_cookie'
-                                      : 'common.kg_cookie'
-                                if (item.id === 'wy' || item.id === 'tx')
-                                  cancelManualCookieReplacement(item.id)
-                                updateSetting({ [cookieKey]: '' } as any)
-                                toast(t('logout_success'))
-                              }}
-                            >
-                              <Text size={13} color={theme['c-font']}>
-                                {t('logout')}
-                              </Text>
-                            </TouchableOpacity>
-                          </View>
-                        </View>
-                      ) : null}
-                    </View>
-                  )
-                })}
-              </ScrollView>
-            </TouchableOpacity>
-          </TouchableOpacity>
-        </Modal>
+                    )
+                  })
+                : null}
+              {sheetView === 'methods' && sheetPlatform ? (
+                <>
+                  <View style={styles.sheetRowWrap}>
+                    <SheetCard>
+                      <SheetRow label={t('back')} onPress={() => setSheetView('list')} />
+                    </SheetCard>
+                  </View>
+                  <View style={styles.sheetRowWrap}>
+                    <SheetCard>
+                      <SheetRow
+                        label={
+                          sheetPlatform === 'wy' ? t('login_web_method') : t('login_phone_method')
+                        }
+                        onPress={() =>
+                          startPlatformLogin(sheetPlatform === 'wy' ? 'web' : 'phone')
+                        }
+                      />
+                    </SheetCard>
+                  </View>
+                  <View style={styles.sheetRowWrap}>
+                    <SheetCard>
+                      <SheetRow label={t('cookie_label')} onPress={openCookieEditor} />
+                    </SheetCard>
+                  </View>
+                  <View style={styles.sheetRowWrap}>
+                    <SheetCard>
+                      <SheetRow label={t('logout')} onPress={() => { void handlePlatformLogout() }} />
+                    </SheetCard>
+                  </View>
+                </>
+              ) : null}
+              {sheetView === 'cookie' && sheetPlatform ? (
+                <>
+                  <View style={styles.sheetRowWrap}>
+                    <SheetCard>
+                      <SheetRow label={t('back')} onPress={() => setSheetView('methods')} />
+                    </SheetCard>
+                  </View>
+                  <View
+                    style={[
+                      styles.cookieEditor,
+                      {
+                        backgroundColor: palette.card,
+                        marginHorizontal: s(12),
+                        marginBottom: s(8),
+                      },
+                    ]}
+                  >
+                    <Input
+                      value={cookieDraft}
+                      onChangeText={setCookieDraft}
+                      placeholder={t('cookie_label')}
+                      placeholderTextColor={palette.fg3}
+                      multiline
+                      textAlignVertical="top"
+                      autoCorrect={false}
+                      autoCapitalize="none"
+                      style={{
+                        width: '100%',
+                        height: cookieInputHeight,
+                        paddingTop: s(12),
+                        paddingBottom: s(12),
+                        paddingLeft: s(12),
+                        paddingRight: s(12),
+                        fontSize: 11.5,
+                        lineHeight: s(16),
+                        fontFamily: 'monospace',
+                        color: palette.fg,
+                        backgroundColor: 'transparent',
+                        borderWidth: 0,
+                        borderRadius: 0,
+                        textAlignVertical: 'top',
+                      }}
+                    />
+                  </View>
+                  <View style={styles.sheetRowWrap}>
+                    <SheetCard>
+                      <SheetRow
+                        label={t('save')}
+                        disabled={cookieSaving}
+                        onPress={() => { void handleSaveCookie() }}
+                      />
+                    </SheetCard>
+                  </View>
+                </>
+              ) : null}
+            </ScrollView>
+          </SheetFrame>
+        </AnimatedSlideUpPanel>
         <PlatformPlaylistDialogs state={manage} />
 
         <FileSelect ref={avatarPickerRef} />
@@ -1383,6 +1433,30 @@ const styles = createStyle({
     justifyContent: 'center',
     paddingHorizontal: 24,
     backgroundColor: 'transparent',
+  },
+
+  accountLoginBtn: {
+    height: 30,
+    paddingHorizontal: 14,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  accountLoginText: {
+    fontWeight: '600',
+  },
+  sheetRowWrap: {
+    marginBottom: 8,
+  },
+  cookieEditor: {
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  cookieInput: {
+    flex: 1,
+    padding: 12,
+    fontSize: 11.5,
+    fontFamily: 'monospace',
   },
   sheetPanel: {
     width: '100%',

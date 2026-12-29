@@ -2,15 +2,20 @@ import { memo, useRef, useState } from 'react'
 import { StyleSheet, View, TouchableOpacity } from 'react-native'
 import Input, { type InputType } from '@/components/common/Input'
 import { Icon } from '@/components/common/Icon'
+import Text from '@/components/common/Text'
 import { createStyle } from '@/utils/tools'
-import { getIconSize, getPageScaleSoft } from '@/utils/pixelRatio'
+import { getIconSize, getPageScaleSoft, setSpText } from '@/utils/pixelRatio'
 import { useWindowSize } from '@/utils/hooks'
 import { useSurface, useTheme } from '@/store/theme/hook'
 import { useNavActiveId } from '@/store/common/hook'
 import { getSearchPlaceholder, getSearchScope } from '@/core/contextSearch'
 import { useToolPage } from '@/core/toolOverlay'
 
-const GlobalSearch = () => {
+interface Props {
+  full?: boolean
+}
+
+const GlobalSearch = ({ full = false }: Props) => {
   const theme = useTheme()
   const surface = useSurface()
   const navId = useNavActiveId()
@@ -21,6 +26,10 @@ const GlobalSearch = () => {
   const { width } = useWindowSize()
   const k = getPageScaleSoft(width)
   const s = (v: number) => Math.round(v * k)
+
+  const isSetting = full || scope === 'setting'
+  const boxH = s(isSetting ? 36 : 32)
+  const radius = s(isSetting ? 11 : 999)
 
   const handleSearch = () => {
     const searchText = text.trim()
@@ -33,7 +42,14 @@ const GlobalSearch = () => {
   }
 
   return (
-    <View style={[styles.container, { paddingRight: s(10), maxWidth: s(220) }]}>
+    <View
+      style={[
+        styles.container,
+        full
+          ? { width: '100%', paddingRight: 0, maxWidth: undefined, flex: undefined }
+          : { paddingRight: s(10), maxWidth: s(156), minWidth: s(110) },
+      ]}
+    >
       <Input
         ref={inputRef}
         placeholder={getSearchPlaceholder(scope)}
@@ -46,21 +62,31 @@ const GlobalSearch = () => {
           backgroundColor: surface.surface,
           borderColor: surface.border,
           borderWidth: StyleSheet.hairlineWidth,
-          height: s(32),
-          paddingLeft: s(12),
-          paddingRight: s(30),
+          height: boxH,
+          borderRadius: radius,
+          paddingLeft: s(isSetting ? 34 : 12),
+          paddingRight: s(isSetting ? 12 : 30),
         }}
       />
-      <TouchableOpacity
-        style={[styles.searchBtn, { right: s(15), paddingHorizontal: s(5) }]}
-        onPress={handleSearch}
-      >
-        <Icon
-          name="search-2"
-          color={theme['c-font-label']}
-          rawSize={Math.round(getIconSize(18) * k)}
-        />
-      </TouchableOpacity>
+
+      {isSetting ? (
+        <>
+          <View style={[styles.leftIcon, { left: s(11) }]} pointerEvents="none">
+            <Icon name="search-2" color={theme['c-font-label']} rawSize={s(15)} />
+          </View>
+        </>
+      ) : (
+        <TouchableOpacity
+          style={[styles.searchBtn, { right: s(15), paddingHorizontal: s(5) }]}
+          onPress={handleSearch}
+        >
+          <Icon
+            name="search-2"
+            color={theme['c-font-label']}
+            rawSize={Math.round(getIconSize(18) * k)}
+          />
+        </TouchableOpacity>
+      )}
     </View>
   )
 }
@@ -86,6 +112,11 @@ const styles = createStyle({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 5,
+  },
+  leftIcon: {
+    position: 'absolute',
+    height: '100%',
+    justifyContent: 'center',
   },
 })
 

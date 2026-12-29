@@ -1,5 +1,4 @@
 import { useMemo } from 'react'
-
 import { useSettingValue } from '@/store/setting/hook'
 import { updateSetting } from '@/core/common'
 import { useI18n } from '@/lang'

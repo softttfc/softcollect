@@ -1,10 +1,10 @@
 import { memo, useState } from 'react'
-import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { StyleSheet, TouchableOpacity, View } from 'react-native'
+
 import Text from '@/components/common/Text'
-import { useTheme } from '@/store/theme/hook'
-import { useI18n } from '@/lang'
-import { createStyle } from '@/utils/tools'
-import { usePlayStats, useNowTick } from './hooks'
+import { useI18n, type Message } from '@/lang'
+import { useNowTick } from './hooks'
+import { useStatsTokens } from './components/tokens'
 import Overview from './views/Overview'
 import CalendarView from './views/CalendarView'
 import LibraryAnalysis from './views/LibraryAnalysis'
@@ -12,7 +12,7 @@ import ConfigView from './views/ConfigView'
 
 type ActiveTab = 'overview' | 'calendar' | 'library' | 'config'
 
-const TABS: { id: ActiveTab; key: string }[] = [
+const TABS: { id: ActiveTab; key: keyof Message }[] = [
   { id: 'overview', key: 'play_stats_tab_overview' },
   { id: 'calendar', key: 'play_stats_tab_calendar' },
   { id: 'library', key: 'play_stats_tab_library' },
@@ -20,67 +20,64 @@ const TABS: { id: ActiveTab; key: string }[] = [
 ]
 
 export default memo(() => {
-  const theme = useTheme()
+  const { s, c } = useStatsTokens()
   const t = useI18n()
-  const { list, loading } = usePlayStats()
   const now = useNowTick()
   const [tab, setTab] = useState<ActiveTab>('overview')
 
   return (
-    <View style={styles.container}>
-      <View style={styles.tabs}>
-        {TABS.map((item) => (
-          <TouchableOpacity key={item.id} style={styles.tab} onPress={() => setTab(item.id)}>
-            <Text
-              style={{
-                ...styles.tabText,
-                borderBottomColor: tab === item.id ? theme['c-primary-font-active'] : 'transparent',
-              }}
-              color={tab === item.id ? theme['c-primary-font'] : theme['c-font']}
+    <View style={{ flex: 1 }}>
+      <View
+        accessibilityRole="tablist"
+        style={{
+          flexDirection: 'row',
+          height: s(44),
+          paddingHorizontal: s(12),
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: c.hair,
+        }}
+      >
+        {TABS.map((item) => {
+          const active = tab === item.id
+          return (
+            <TouchableOpacity
+              key={item.id}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              style={{ flex: 1, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: s(9) }}
+              onPress={() => setTab(item.id)}
             >
-              {t(item.key)}
-            </Text>
-          </TouchableOpacity>
-        ))}
+              <Text
+                size={13.5}
+                color={active ? c.fg : c.fg3}
+                numberOfLines={1}
+                style={{ fontWeight: active ? '600' : '400' }}
+              >
+                {t(item.key)}
+              </Text>
+              {active ? (
+                <View
+                  style={{
+                    position: 'absolute',
+                    left: '50%',
+                    marginLeft: -s(11),
+                    bottom: 0,
+                    width: s(22),
+                    height: s(2),
+                    borderRadius: s(2),
+                    backgroundColor: c.accent,
+                  }}
+                />
+              ) : null}
+            </TouchableOpacity>
+          )
+        })}
       </View>
 
-      {loading ? (
-        <View style={styles.loading}>
-          <ActivityIndicator color={theme['c-primary-font']} />
-        </View>
-      ) : (
-        <>
-          {tab === 'overview' ? <Overview list={list} now={now} /> : null}
-          {tab === 'calendar' ? <CalendarView list={list} now={now} /> : null}
-          {tab === 'library' ? <LibraryAnalysis /> : null}
-          {tab === 'config' ? <ConfigView /> : null}
-        </>
-      )}
+      {tab === 'overview' ? <Overview now={now} /> : null}
+      {tab === 'calendar' ? <CalendarView now={now} /> : null}
+      {tab === 'library' ? <LibraryAnalysis /> : null}
+      {tab === 'config' ? <ConfigView /> : null}
     </View>
   )
-})
-
-const styles = createStyle({
-  container: {
-    flex: 1,
-  },
-  tabs: {
-    flexDirection: 'row',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-  },
-  tab: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  tabText: {
-    paddingTop: 10,
-    paddingBottom: 8,
-    borderBottomWidth: 2,
-  },
-  loading: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
 })

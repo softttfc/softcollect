@@ -1,0 +1,6 @@
+{
+    "notes":  "v1.2.0：按钮界面重做（扁平圆角卡片 + 主操作蓝 / 强调淡蓝分级 + 悬停与按下反馈 + 功能分组留白）；修复「联网搜集」进行中再点「更新库」导致的崩溃（任务互斥、日志线程安全、库更新结果回主线程应用）",
+    "url":  "https://raw.githubusercontent.com/pojianhuaidao/LX-yinyuan-jianyanqi/main/LXSourceForge/LXSourceForge.exe",
+    "version":  "1.2.0",
+    "sha256":  "a9d962e94eff1414a2d360edcf25b82742ec352210e87ff5fa950f0e7496862a"
+}

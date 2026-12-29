@@ -272,6 +272,7 @@ const SearchPage = memo(() => {
   const [curtainOpen, setCurtainOpen] = useState(false)
   const [searchSeq, setSearchSeq] = useState(0)
   const [selectedList, setSelectedList] = useState<ListInfoItem | null>(null)
+  const [tipTop, setTipTop] = useState(0)
 
   const [hotWords, setHotWords] = useState<string[]>(hotCache)
   const [hotLoading, setHotLoading] = useState(false)
@@ -422,7 +423,6 @@ const SearchPage = memo(() => {
     [cancelPendingSearch]
   )
 
-  // A suggestion tap must blur the keyboard first so it doesn't cover the result list.
   const handlePickTip = useCallback(
     (word: string) => {
       inputRef.current?.blur()
@@ -445,8 +445,6 @@ const SearchPage = memo(() => {
   const handleSourceChange = useCallback(
     (next: PlatformId) => {
       cancelPendingSearch()
-      // Keep the suggestion dropdown alive: SearchTip re-runs tip search for the
-      // new platform via its source effect. Hiding here would cancel that.
       setSource(next)
       const supported = typesForPlatform(next)
       setType((current) => (supported.includes(current) ? current : supported[0]))
@@ -501,7 +499,10 @@ const SearchPage = memo(() => {
             </TouchableOpacity>
           }
         />
-        <View style={styles.header}>
+        <View
+          style={styles.header}
+          onLayout={(e) => setTipTop(e.nativeEvent.layout.y + 12 + S.searchBoxHeight)}
+        >
           <View
             style={[
               styles.searchBox,
@@ -628,85 +629,28 @@ const SearchPage = memo(() => {
           {showDiscovery ? (
             <ScrollView
               style={styles.content}
-              contentContainerStyle={{ paddingBottom: safeBottom }}
-              scrollEventThrottle={16}
-              keyboardShouldPersistTaps="always"
-              showsVerticalScrollIndicator={false}
-            >
-              {isShowHotSearch ? (
-                <>
-                  <View style={styles.sectionRow}>
-                    <Text
-                      size={S.sectionTitleFont}
-                      color={theme['c-font']}
-                      style={styles.sectionTitle}
-                    >
-                      {t('search_hot_search')}
+            contentContainerStyle={{ paddingBottom: safeBottom }}
+            scrollEventThrottle={16}
+            keyboardShouldPersistTaps="always"
+            showsVerticalScrollIndicator={false}
+          >
+            {isShowHotSearch ? (
+              <>
+                <View style={styles.sectionRow}>
+                  <Text
+                    size={S.sectionTitleFont}
+                    color={theme['c-font']}
+                    style={styles.sectionTitle}
+                  >
+                    {t('search_hot_search')}
+                  </Text>
+                  <TouchableOpacity activeOpacity={0.7} onPress={() => loadHot(true)}>
+                    <Text size={S.sectionActionFont} color={theme['c-font-label']}>
+                      {t('search_hot_search_refresh')}
                     </Text>
-                    <TouchableOpacity activeOpacity={0.7} onPress={() => loadHot(true)}>
-                      <Text size={S.sectionActionFont} color={theme['c-font-label']}>
-                        {t('search_hot_search_refresh')}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                  {hotWords.length || hotLoading || hotError ? (
-                    <View
-                      style={[
-                        styles.boardBox,
-                        {
-                          backgroundColor: surface.surface,
-                          borderColor: surface.border,
-                        },
-                      ]}
-                    >
-                      {hotWords.length ? (
-                        <WordColumnBoard
-                          words={hotWords}
-                          rowsPerColumn={S.hotRowsPerColumn}
-                          hostWidth={boardHostWidth}
-                          color={theme['c-font']}
-                          onSelect={handlePickWord}
-                        />
-                      ) : hotLoading ? (
-                        <Text
-                          size={S.sectionActionFont}
-                          color={theme['c-font-label']}
-                          style={styles.boardState}
-                        >
-                          {t('list_loading')}
-                        </Text>
-                      ) : (
-                        <TouchableOpacity activeOpacity={0.7} onPress={() => loadHot(true)}>
-                          <Text
-                            size={S.sectionActionFont}
-                            color={theme['c-font-label']}
-                            style={styles.boardState}
-                          >
-                            {t('list_error')}
-                          </Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  ) : null}
-                </>
-              ) : null}
-
-              {isShowHistorySearch && history.length ? (
-                <>
-                  <View style={styles.sectionRow}>
-                    <Text
-                      size={S.sectionTitleFont}
-                      color={theme['c-font']}
-                      style={styles.sectionTitle}
-                    >
-                      {t('search_history_search')}
-                    </Text>
-                    <TouchableOpacity activeOpacity={0.7} onPress={handleClearHistory}>
-                      <Text size={S.sectionActionFont} color={theme['c-font-label']}>
-                        {t('search_history_clear')}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
+                  </TouchableOpacity>
+                </View>
+                {hotWords.length || hotLoading || hotError ? (
                   <View
                     style={[
                       styles.boardBox,
@@ -716,18 +660,75 @@ const SearchPage = memo(() => {
                       },
                     ]}
                   >
-                    <WordColumnBoard
-                      words={history}
-                      rowsPerColumn={S.historyRowsPerColumn}
-                      hostWidth={boardHostWidth}
-                      color={theme['c-font']}
-                      onSelect={handlePickWord}
-                      onLongPress={handleRemoveHistoryWord}
-                    />
+                    {hotWords.length ? (
+                      <WordColumnBoard
+                        words={hotWords}
+                        rowsPerColumn={S.hotRowsPerColumn}
+                        hostWidth={boardHostWidth}
+                        color={theme['c-font']}
+                        onSelect={handlePickWord}
+                      />
+                    ) : hotLoading ? (
+                      <Text
+                        size={S.sectionActionFont}
+                        color={theme['c-font-label']}
+                        style={styles.boardState}
+                      >
+                        {t('list_loading')}
+                      </Text>
+                    ) : (
+                      <TouchableOpacity activeOpacity={0.7} onPress={() => loadHot(true)}>
+                        <Text
+                          size={S.sectionActionFont}
+                          color={theme['c-font-label']}
+                          style={styles.boardState}
+                        >
+                          {t('list_error')}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
-                </>
-              ) : null}
-            </ScrollView>
+                ) : null}
+              </>
+            ) : null}
+
+            {isShowHistorySearch && history.length ? (
+              <>
+                <View style={styles.sectionRow}>
+                  <Text
+                    size={S.sectionTitleFont}
+                    color={theme['c-font']}
+                    style={styles.sectionTitle}
+                  >
+                    {t('search_history_search')}
+                  </Text>
+                  <TouchableOpacity activeOpacity={0.7} onPress={handleClearHistory}>
+                    <Text size={S.sectionActionFont} color={theme['c-font-label']}>
+                      {t('search_history_clear')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <View
+                  style={[
+                    styles.boardBox,
+                    {
+                      backgroundColor: surface.surface,
+                      borderColor: surface.border,
+                    },
+                  ]}
+                >
+                  <WordColumnBoard
+                    words={history}
+                    rowsPerColumn={S.historyRowsPerColumn}
+                    hostWidth={boardHostWidth}
+                    color={theme['c-font']}
+                    onSelect={handlePickWord}
+                    onLongPress={handleRemoveHistoryWord}
+                  />
+                </View>
+              </>
+            ) : null}
+          </ScrollView>
           ) : (
             <View style={styles.content}>
               <SearchList
@@ -737,7 +738,9 @@ const SearchPage = memo(() => {
               />
             </View>
           )}
-          <SearchTip ref={tipRef} source={source} onSearch={handlePickTip} />
+        </View>
+        <View style={[styles.tipHost, { top: tipTop + 4 }]} pointerEvents="box-none">
+          <SearchTip ref={tipRef} source={source} onSearch={handlePickTip} inset={S.pagePaddingH} />
         </View>
       </View>
 
@@ -864,6 +867,13 @@ const styles = createStyle({
   contentHost: {
     flex: 1,
     marginTop: 6,
+  },
+  tipHost: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 20,
   },
   content: {
     flex: 1,

@@ -7,16 +7,12 @@ import { isOneDriveMusicInfo } from '@/core/oneDrive/utils'
 import {
   addPlayStatsItem,
   flushPlayStats,
+  finishPlayStatsItem,
   loadPlayStats,
   markPlayStatsDirty,
 } from '@/core/player/playStatsStore'
 
-// Accumulate from the real player position instead of UI progress events.
-// UI progress events come from a timer that stops when the screen is off, which
-// silently dropped playback during screen-off auto-advance. TrackPlayer keeps
-// advancing its position while the screen is off, so it is a reliable source.
 const TICK_MS = 1000
-// A jump larger than this means a seek/reload rather than normal playback; ignore it.
 const MAX_POSITION_DELTA_SEC = 30
 
 const MODE_ENABLE_KEY: Record<LX.Player.PlayMode, keyof LX.AppSetting> = {
@@ -58,7 +54,7 @@ const statsFingerprint = (musicInfo: LX.Music.MusicInfo) => {
 }
 
 const finalizeSession = () => {
-  if (recordedItem) markPlayStatsDirty()
+  if (recordedItem) finishPlayStatsItem(recordedItem)
   recordedItem = null
   currentMusicInfo = null
   currentMode = 'online'
@@ -92,7 +88,6 @@ const handleMusicToggled = () => {
   currentMode = resolveMode(musicInfo)
   thresholdMs = getThresholdMs()
   lastPositionSec = -1
-  // Auto-advance keeps isPlaying true, so the timer is still running; just reset the base.
   if (isPlaying) startStatsTimer()
 }
 
@@ -103,13 +98,12 @@ const handlePlayStateChanged = (state: boolean) => {
   } else {
     stopStatsTimer()
     if (recordedItem) {
-      markPlayStatsDirty()
+      markPlayStatsDirty(recordedItem)
       void flushPlayStats()
     }
   }
 }
 
-// A manual seek must not be counted as listening time; re-establish the base.
 const handleSeek = () => {
   lastPositionSec = -1
 }
@@ -122,7 +116,6 @@ const tick = async () => {
   try {
     const position = await getPosition()
     tickPending = false
-    // Track changed while awaiting: discard this reading to avoid mixing songs.
     if (activeSession !== sessionId) return
     if (!isPlaying || !currentMusicInfo) return
     if (typeof position !== 'number' || !isFinite(position) || position < 0) return
@@ -133,35 +126,36 @@ const tick = async () => {
     }
     const deltaSec = position - lastPositionSec
     lastPositionSec = position
-    // Position going backwards or a big jump means seek/reload/restart: skip.
     if (deltaSec <= 0 || deltaSec > MAX_POSITION_DELTA_SEC) return
 
+    const musicInfo = currentMusicInfo
     accumulatedMs += deltaSec * 1000
     if (!isRecorded && accumulatedMs >= thresholdMs) {
       isRecorded = true
       const playedAt = Date.now()
       const item: LX.Player.PlayStatsItem = {
-        id: `${currentMusicInfo.id}_${playedAt}_${Math.random().toString(36).slice(2, 8)}`,
-        musicId: currentMusicInfo.id,
-        source: currentMusicInfo.source,
+        id: `${musicInfo.id}_${playedAt}_${Math.random().toString(36).slice(2, 8)}`,
+        musicId: musicInfo.id,
+        source: musicInfo.source,
         mode: currentMode,
         playedAt,
         playTime: Math.floor(accumulatedMs / 1000),
         maxTime: Math.floor(playerState.progress.maxPlayTime || 0),
         quality: playerState.playQuality ?? null,
-        name: currentMusicInfo.name,
-        singer: currentMusicInfo.singer,
+        name: musicInfo.name,
+        singer: musicInfo.singer,
         album:
-          'meta' in currentMusicInfo && currentMusicInfo.meta
-            ? (currentMusicInfo.meta.albumName ?? '')
-            : '',
-        fingerprint: statsFingerprint(currentMusicInfo),
-        musicInfo: currentMusicInfo,
+          'meta' in musicInfo && musicInfo.meta ? (musicInfo.meta.albumName ?? '') : '',
+        fingerprint: statsFingerprint(musicInfo),
+        musicInfo,
       }
-      recordedItem = addPlayStatsItem(item)
+      recordedItem = item
+      const savedItem = await addPlayStatsItem(item)
+      if (activeSession === sessionId) recordedItem = savedItem
+      else if (savedItem) finishPlayStatsItem(savedItem)
     } else if (isRecorded && recordedItem) {
-      recordedItem.playTime = Math.floor(accumulatedMs / 1000)
-      markPlayStatsDirty()
+      recordedItem.playTime = Math.max(recordedItem.playTime, Math.floor(accumulatedMs / 1000))
+      markPlayStatsDirty(recordedItem)
     }
   } catch {
     tickPending = false
@@ -189,11 +183,9 @@ export default async () => {
   global.state_event.on('playStateChanged', handlePlayStateChanged)
   global.app_event.on('setProgress', handleSeek)
 
-  // Going to background does NOT stop the timer. Only flush recorded items so
-  // they survive a process kill.
   AppState.addEventListener('change', (next) => {
     if (next === 'background' && recordedItem) {
-      markPlayStatsDirty()
+      markPlayStatsDirty(recordedItem)
       void flushPlayStats()
     }
   })
@@ -223,5 +215,5 @@ export const recordExternalPlay = async (
     fingerprint: statsFingerprint(musicInfo),
     musicInfo,
   }
-  addPlayStatsItem(item)
+  await addPlayStatsItem(item, false)
 }

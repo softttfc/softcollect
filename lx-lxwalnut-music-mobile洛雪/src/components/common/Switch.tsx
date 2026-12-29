@@ -4,8 +4,6 @@ import { Pressable, StyleSheet, View } from 'react-native'
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated'
 
 import { useTheme } from '@/store/theme/hook'
-import { useWindowSize } from '@/utils/hooks'
-import { getPageScaleSoft } from '@/utils/pixelRatio'
 
 interface SwitchProps {
   value: boolean
@@ -13,21 +11,13 @@ interface SwitchProps {
   disabled?: boolean
 }
 
-const TRACK_WIDTH = 51
-const TRACK_HEIGHT = 31
-const THUMB_SIZE = 27
+const TRACK_WIDTH = 45
+const TRACK_HEIGHT = 26
+const THUMB_SIZE = 22
 const THUMB_MARGIN = 2
 
 export default memo(({ value, onChange, disabled = false }: SwitchProps) => {
   const theme = useTheme()
-  const { width } = useWindowSize()
-  const k = getPageScaleSoft(width)
-  const s = (v: number) => Math.round(v * k)
-
-  const trackWidth = s(TRACK_WIDTH)
-  const trackHeight = s(TRACK_HEIGHT)
-  const thumbSize = s(THUMB_SIZE)
-  const thumbMargin = s(THUMB_MARGIN)
 
   const progress = useSharedValue(value ? 1 : 0)
   const isFirstRef = useRef(true)
@@ -41,9 +31,8 @@ export default memo(({ value, onChange, disabled = false }: SwitchProps) => {
     progress.value = withTiming(value ? 1 : 0, { duration: 180 })
   }, [value, progress])
 
-  const trackStyle = useAnimatedStyle(() => ({ opacity: progress.value }))
   const thumbStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: progress.value * (trackWidth - thumbSize - thumbMargin * 2) }],
+    transform: [{ translateX: progress.value * (TRACK_WIDTH - THUMB_SIZE - THUMB_MARGIN * 2) }],
   }))
 
   return (
@@ -55,34 +44,24 @@ export default memo(({ value, onChange, disabled = false }: SwitchProps) => {
       accessibilityRole="switch"
       accessibilityState={{ checked: value, disabled }}
       style={{ opacity: disabled ? 0.4 : 1 }}
-      hitSlop={s(6)}
+      hitSlop={6}
     >
       <View
         style={{
-          width: trackWidth,
-          height: trackHeight,
-          borderRadius: trackHeight / 2,
+          width: TRACK_WIDTH,
+          height: TRACK_HEIGHT,
+          borderRadius: TRACK_HEIGHT / 2,
           backgroundColor: theme['c-400'],
           justifyContent: 'center',
         }}
       >
         <Animated.View
           style={[
-            StyleSheet.absoluteFill,
             {
-              borderRadius: trackHeight / 2,
-              backgroundColor: theme['c-primary'],
-            },
-            trackStyle,
-          ]}
-        />
-        <Animated.View
-          style={[
-            {
-              width: thumbSize,
-              height: thumbSize,
-              marginLeft: thumbMargin,
-              borderRadius: thumbSize / 2,
+              width: THUMB_SIZE,
+              height: THUMB_SIZE,
+              marginLeft: THUMB_MARGIN,
+              borderRadius: THUMB_SIZE / 2,
               backgroundColor: '#FFFFFF',
               borderWidth: StyleSheet.hairlineWidth * 2,
               borderColor: 'rgba(0,0,0,0.18)',

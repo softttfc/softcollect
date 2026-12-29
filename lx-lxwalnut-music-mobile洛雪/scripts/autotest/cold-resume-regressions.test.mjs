@@ -68,6 +68,7 @@ function serviceHarness({ state = 2, initialize = asyncNoop, playback, dropsServ
   }
   const log = { info: noop, warn: noop, error: noop }
   const service = load('src/plugins/player/service.ts', {
+    '@/core/player/progress': { setMaxplayTime: noop, setNowPlayTime: noop },
     'react-native': {
       AppState: { currentState: 'background' }, DeviceEventEmitter: { addListener: devices.on.bind(devices) },
       NativeModules: { TrackPlayerModule: {
@@ -239,7 +240,7 @@ for (const delayedRead of ['playlist catalog', 'saved playlist', 'event registra
           }
           return [{ id: 'current-catalog' }]
         },
-        getListMusics: () => {
+        getStoredListMusics: () => {
           if (++songReads === 1 && delayedRead === 'saved playlist') {
             entered.resolve()
             return pending.promise
@@ -248,6 +249,7 @@ for (const delayedRead of ['playlist catalog', 'saved playlist', 'event registra
         },
       },
       '@/utils/common': {}, '@/config/constant': constants,
+      '@/store/setting/state': { setting: {} },
     })
     const resumePolicy = load('src/core/init/player/resumePolicy.ts', {})
     const restore = load('src/core/init/player/playInfo.ts', {
@@ -276,6 +278,7 @@ for (const delayedRead of ['playlist catalog', 'saved playlist', 'event registra
       '@/store/player/state': {},
     }, { global }).default
     const playback = load('src/core/init/playback.ts', {
+      '@/core/sync/webdavReadiness': { markWebDAVLocalDataReady: noop },
       '@/core/common': { initSetting: async () => ({}) },
       '@/core/platformAccount': { initPlatformAccounts: asyncNoop },
       '@/core/list': {
@@ -490,6 +493,9 @@ function appLaunchHarness({ initHome, prepare = asyncNoop, onError = (error) => 
     './navigation': { pushHomeScreen: async () => { roots++ } },
     './registerScreens': noop, '@/store/common/action': { resetComponentIds: noop },
     './regLaunchedEvent': launchModule, '@/utils/debugLog': { initLogFilter: asyncNoop },
+    '@/utils/landscape': { shouldLockLandscape: () => false },
+    '@/config/constant': { COMPONENT_IDS: { visualizer: 'visualizer' } },
+    '@/utils/nativeModules/utils': { setScreenOrientation: noop },
     '@/store/setting/state': { setting: {} }, '@/store/common/state': { componentIds: [] },
     './utils': {}, './event': {}, './hooks': {},
   })
@@ -525,10 +531,12 @@ function homePlaybackHarness(restorePlayInfo) {
   let playerInit = 0
   let autoPlays = 0
   let themes = 0
+  const uiCalls = []
   const setting = { 'player.startupAutoPlay': true }
   const global = { lx: { fontSize: 1 } }
   const bootMessages = []
   const initPlayback = load('src/core/init/playback.ts', {
+    '@/core/sync/webdavReadiness': { markWebDAVLocalDataReady: noop },
     '@/core/common': { initSetting: async () => setting },
     '@/core/platformAccount': { initPlatformAccounts: asyncNoop },
     '@/core/list': { getUserLists: asyncNoop, setUserList: noop },
@@ -541,7 +549,8 @@ function homePlaybackHarness(restorePlayInfo) {
   const { default: initHome } = load('src/core/init/index.ts', {
     './playback': initPlayback, 'react-native': { StatusBar: {} }, '@/core/common': {},
     '@/navigation': { showPactModal: noop }, './theme': async () => { themes++ }, './dataInit': asyncNoop,
-    './sync': asyncNoop, './common': asyncNoop, './uiMode': asyncNoop, './deeplink': {},
+    './sync': asyncNoop, '@/core/sync/webdavSync': {triggerHomeWebDAVSync: asyncNoop},
+    '@/core/platformAccount': {waitForStartupCookieSync: asyncNoop}, './common': asyncNoop, './uiMode': async () => { uiCalls.push('uiMode') }, './deeplink': {},
     '@/store/common/action': { setFontSize: noop },
     '@/store/setting/state': { setting },
     '@/core/version': { loadCustomVersion: asyncNoop, checkUpdate: asyncNoop },
@@ -549,12 +558,23 @@ function homePlaybackHarness(restorePlayInfo) {
     '@/utils/bootLog': { bootLog: noop }, '@/utils/tools': { cheatTip: asyncNoop },
     '@/core/networkLyric': { init: noop }, '@/utils/log': {},
     '@/config/migrate': { fixCorruptedSourceFields: asyncNoop },
-    'react-native-navigation': { Navigation: { setDefaultOptions: noop } },
-    '@/utils/nativeModules/utils': { setScreenOrientation: noop },
-    '@/core/xiaomusic/xiaomiPlaylistService': {}, '@/core/xiaomusic/xiaoaiCast': {},
+    'react-native-navigation': { Navigation: { setDefaultOptions: ({ layout }) => uiCalls.push(layout.orientation.join(',')) } },
+    '@/utils/landscape': { applyLandscapeOrientation: () => uiCalls.push('orientation'), shouldLockLandscape: () => true },
+    '@/core/xiaomusic/xiaomiPlaylistService': { initPlayMode: () => uiCalls.push('xiaomi') },
+    '@/core/xiaomusic/xiaoaiCast': { initCast: () => uiCalls.push('xiaoai') },
   }, { global, setTimeout: noop })
-  return { initPlayback, initHome, bootMessages, stats: () => [playerInit, themes, autoPlays] }
+  return { initPlayback, initHome, bootMessages, uiCalls, stats: () => [playerInit, themes, autoPlays] }
 }
+
+test('only the foreground initialization applies the private orientation and XiaoAI setup', async () => {
+  const playback = homePlaybackHarness(async () => true)
+  await playback.initPlayback.initializePlayback()
+  assert.deepEqual(playback.uiCalls, [])
+  await playback.initHome()
+  assert.deepEqual(playback.uiCalls, ['uiMode', 'orientation', 'landscape', 'xiaomi', 'xiaoai'])
+  await playback.initHome()
+  assert.equal(playback.uiCalls.length, 5)
+})
 
 for (const method of ['add', 'skip']) {
   test(`a first native ${method} failure still opens Home; another Activity restores playback once`, async () => {
@@ -637,6 +657,7 @@ async function simulateFirstPlaying(trackId, currentState = 3) {
   }, { global }).default()
 
   const service = load('src/plugins/player/service.ts', {
+    '@/core/player/progress': { setMaxplayTime: noop, setNowPlayTime: noop },
     'react-native': {
       NativeModules: { TrackPlayerModule: { takePendingPlaybackCommands: async () => [] } },
       DeviceEventEmitter: { addListener: noop },

@@ -1,141 +1,66 @@
-import { useRef } from 'react'
-import { StyleSheet, TouchableOpacity, View } from 'react-native'
-import { Icon } from '@/components/common/Icon'
-import Text from '@/components/common/Text'
+import { useEffect, useRef, useState } from 'react'
+import { View } from 'react-native'
 import TimeoutExitEditModal, {
   type TimeoutExitEditModalType,
   useTimeInfo,
 } from '@/components/TimeoutExitEditModal'
-import { useSurface, useTheme } from '@/store/theme/hook'
-import { useWindowSize } from '@/utils/hooks'
-import { getPageScaleSoft } from '@/utils/pixelRatio'
-import SubPanel, { hideSubPanelParent, type SubPanelType } from './SubPanel'
+import { useTimeoutExitTimeInfo } from '@/core/player/timeoutExit'
 import { showEqualizerPopup } from '@/screens/PlayDetail/components/EqualizerPopup'
-import SettingPlaybackRate from '../settings/SettingPlaybackRate'
-import SettingVolume from '../settings/SettingVolume'
-import { adjustColorOpacity } from '../cardColor'
+import { useI18n } from '@/lang'
+import { getEqEnabled, loadEqConfig, subscribeEqConfig } from '@/utils/equalizer'
+import { formatClock } from '@/components/TimeoutExitEditModal/Clock'
+import QuickModule from './QuickModule'
 
-type ActionKey = 'speed' | 'volume' | 'equalizer' | 'timer'
-
-const ACTIONS: ReadonlyArray<{ key: ActionKey; label: string; icon: string }> = [
-  { key: 'speed', label: '变速变调', icon: 'playback-rate' },
-  { key: 'volume', label: '音量', icon: 'volume-medium' },
-  { key: 'equalizer', label: '均衡器', icon: 'slider' },
-  { key: 'timer', label: '定时关闭', icon: 'music_time' },
-]
-
-const SECTION_OPACITY = 45
-
-const SPEED_PANEL_HEIGHT = 220
-const VOLUME_PANEL_HEIGHT = 200
+const formatTimer = (time: number) => (time < 0 ? '关' : formatClock(time))
 
 const QuickActions = () => {
-  const theme = useTheme()
-
-  const surface = useSurface()
-  const { width: windowWidth, height: windowHeight } = useWindowSize()
-  const scale = getPageScaleSoft(windowWidth)
-  const s = (value: number) => Math.round(value * scale)
-
-  const speedRef = useRef<SubPanelType>(null)
-  const volumeRef = useRef<SubPanelType>(null)
+  const t = useI18n()
   const timerModalRef = useRef<TimeoutExitEditModalType>(null)
-  const timeInfo = useTimeInfo()
+  const timerInfo = useTimeoutExitTimeInfo()
+  const exitTimeInfo = useTimeInfo()
+  const [eqEnabled, setEqEnabled] = useState(getEqEnabled)
 
-  const handlePress = (key: ActionKey) => {
-    switch (key) {
-      case 'speed':
-        speedRef.current?.show()
-        break
-      case 'volume':
-        volumeRef.current?.show()
-        break
-      case 'equalizer':
-        hideSubPanelParent()
-        showEqualizerPopup()
-        break
-      case 'timer':
-        timerModalRef.current?.show()
-        break
-    }
+  useEffect(() => {
+    const sync = () => setEqEnabled(getEqEnabled())
+    const off = subscribeEqConfig(sync)
+    void loadEqConfig()
+      .then(sync)
+      .catch(() => {})
+    return off
+  }, [])
+
+  const handleEqualizer = () => {
+    showEqualizerPopup()
   }
+
+  const equalizerLabel = t('setting_equalizer')
+  const timerLabel = t('timeout_exit_title')
+  const timerValue = formatTimer(timerInfo.time)
+  const timerActive = timerInfo.time >= 0
 
   return (
     <>
-      <View
-        style={[
-          styles.row,
-          {
-            borderRadius: s(12),
-            paddingVertical: s(8),
-            paddingHorizontal: s(6),
-            backgroundColor: surface.surface,
-          },
-        ]}
-      >
-        {ACTIONS.map(({ key, label, icon }) => {
-          const active = key === 'timer' && timeInfo.active
-          const tint = active ? theme['c-primary-font-active'] : theme['c-primary-font']
-          return (
-            <TouchableOpacity
-              key={key}
-              accessibilityRole="button"
-              accessibilityLabel={label}
-              activeOpacity={0.7}
-              onPress={() => handlePress(key)}
-              style={styles.item}
-            >
-              <View
-                style={[
-                  styles.iconWrap,
-                  {
-                    width: s(40),
-                    height: s(40),
-                    borderRadius: s(12),
-                    backgroundColor: theme['c-content-background'],
-                  },
-                ]}
-              >
-                <Icon name={icon} rawSize={s(22)} color={tint} />
-              </View>
-              <Text
-                numberOfLines={1}
-                size={11}
-                color={active ? theme['c-primary-font-active'] : theme['c-font']}
-                style={{ marginTop: s(6), fontSize: s(11) }}
-              >
-                {label}
-              </Text>
-            </TouchableOpacity>
-          )
-        })}
+      <View accessibilityRole="toolbar" accessibilityLabel={equalizerLabel}>
+        <QuickModule
+          icon="slider"
+          label={equalizerLabel}
+          value={eqEnabled ? '开' : '关'}
+          active={eqEnabled}
+          onPress={handleEqualizer}
+        />
+        <QuickModule
+          icon="music_time"
+          label={timerLabel}
+          value={timerValue}
+          active={timerActive}
+          onPress={() => timerModalRef.current?.show()}
+          accessibilityLabel={timerActive ? `${timerLabel} · ${timerValue}` : timerLabel}
+        />
       </View>
 
-      <SubPanel ref={speedRef} title="变速变调" height={SPEED_PANEL_HEIGHT}>
-        <SettingPlaybackRate />
-      </SubPanel>
-      <SubPanel ref={volumeRef} title="音量" height={VOLUME_PANEL_HEIGHT}>
-        <SettingVolume />
-      </SubPanel>
-      <TimeoutExitEditModal ref={timerModalRef} timeInfo={timeInfo} />
+      <TimeoutExitEditModal ref={timerModalRef} timeInfo={exitTimeInfo} />
     </>
   )
 }
-
-const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-  },
-  item: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  iconWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-})
 
 export default QuickActions

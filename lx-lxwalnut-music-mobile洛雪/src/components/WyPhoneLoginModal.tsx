@@ -1,4 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { useI18n } from '@/lang'
+import { weapi } from '@/utils/musicSdk/wy/utils/crypto.js'
 import Modal, { type ModalType } from '@/components/common/Modal'
 import {
   LoginButton,
@@ -20,8 +22,8 @@ export interface WyPhoneLoginModalType {
   show: () => void
 }
 
-const SEND_CAPTCHA_URL = 'https://music.163.com/api/sms/captcha/sent'
-const LOGIN_URL = 'https://music.163.com/api/w/login/cellphone'
+const SEND_CAPTCHA_URL = 'https://music.163.com/weapi/sms/captcha/sent'
+const LOGIN_URL = 'https://music.163.com/weapi/w/login/cellphone'
 
 const isWyRiskVerifyRequired = (body: unknown): string | null => {
   if (!body || typeof body !== 'object') return null
@@ -32,7 +34,7 @@ const isWyRiskVerifyRequired = (body: unknown): string | null => {
   return String(data.url)
 }
 
-const VERIFY_DETECT_JS = `
+export const VERIFY_DETECT_JS = `
 (function() {
   var sent = false
   function notify() {
@@ -75,6 +77,7 @@ const extractLoginCookie = (body: Record<string, unknown>, setCookie: string): s
 }
 
 export default forwardRef<WyPhoneLoginModalType, object>((_, ref) => {
+  const t = useI18n()
   const modalRef = useRef<ModalType>(null)
   const [phone, setPhone] = useState('')
   const [captcha, setCaptcha] = useState('')
@@ -134,7 +137,7 @@ export default forwardRef<WyPhoneLoginModalType, object>((_, ref) => {
         setVerifyUrl(null)
         if (!action) return
         log.info('ACCOUNT wy_risk_verify_passed', action)
-        toast('验证成功，正在继续...')
+        toast(t('verify_success_continuing'))
         if (action === 'captcha') sendCaptchaRef.current()
         else loginRef.current()
       }
@@ -144,7 +147,7 @@ export default forwardRef<WyPhoneLoginModalType, object>((_, ref) => {
   const handleVerifyCancel = useCallback(() => {
     pendingActionRef.current = null
     setVerifyUrl(null)
-    toast('已取消验证')
+    toast(t('verify_canceled'))
   }, [])
 
   const sendCaptcha = useCallback(async () => {
@@ -152,12 +155,12 @@ export default forwardRef<WyPhoneLoginModalType, object>((_, ref) => {
       log.warn(
         'ACCOUNT send_captcha_skipped platform=wy stage=validate reason=invalid_param action=input_required'
       )
-      return toast('请输入正确手机号')
+      return toast(t('phone_invalid'))
     }
     if (cooldown > 0) return
     setSending(true)
     try {
-      const formData = { ctcode: '86', secrete: 'music_middleuser_pclogin', cellphone: phone }
+      const formData = weapi({ ctcode: '86', secrete: 'music_middleuser_pclogin', cellphone: phone })
       const { body } = await httpFetch(SEND_CAPTCHA_URL, {
         method: 'post',
         headers: { Referer: 'https://music.163.com' },
@@ -172,7 +175,7 @@ export default forwardRef<WyPhoneLoginModalType, object>((_, ref) => {
       const blockText = (body as { data?: { blockText?: string } } | undefined)?.data?.blockText
       if (typeof blockText === 'string' && blockText) throw new Error(blockText)
       if (body?.code !== 200) throw new Error(body?.msg || body?.message || '验证码发送失败')
-      toast('验证码已发送')
+      toast(t('code_sent'))
       setCooldown(60)
       timer.current = setInterval(
         () =>
@@ -199,17 +202,26 @@ export default forwardRef<WyPhoneLoginModalType, object>((_, ref) => {
       log.warn(
         'ACCOUNT login_skipped platform=wy stage=validate reason=invalid_param action=input_required'
       )
-      return toast('请输入正确手机号')
+      return toast(t('phone_invalid'))
     }
     if (!captcha) {
       log.warn(
         'ACCOUNT login_skipped platform=wy stage=validate reason=invalid_param action=input_required'
       )
-      return toast('请输入验证码')
+      return toast(t('code_required'))
     }
     setLogging(true)
     try {
-      const formBody = `type=1&https=true&phone=${encodeURIComponent(phone)}&countrycode=86&captcha=${encodeURIComponent(captcha)}&remember=true`
+      const encrypted = weapi({
+        type: '1',
+        https: 'true',
+        phone,
+        countrycode: '86',
+        captcha,
+        remember: 'true',
+        secureCaptcha: '',
+      })
+      const formBody = `params=${encodeURIComponent(encrypted.params)}&encSecKey=${encodeURIComponent(encrypted.encSecKey)}`
       const resp = await RNFetchBlob.config({ timeout: 20000 }).fetch(
         'POST',
         LOGIN_URL,
@@ -252,8 +264,8 @@ export default forwardRef<WyPhoneLoginModalType, object>((_, ref) => {
           `登录凭证校验失败：${error instanceof Error ? error.message : String(error)}`
         )
       }
-      global.app_event.emit('wy-cookie-set', cookie)
-      toast('网易云登录成功')
+      global.app_event.emit('wy-cookie-set', cookie, 'login')
+      toast(t('login_success_platform', { name: t('platform_netease_music') }))
       handleClose()
     } catch (error) {
       log.error('ACCOUNT login_failed platform=wy reason=unknown', error)
@@ -268,16 +280,16 @@ export default forwardRef<WyPhoneLoginModalType, object>((_, ref) => {
 
   return (
     <Modal ref={modalRef} statusBarPadding={false} bgHide={false} bgColor="rgba(0,0,0,0.5)">
-      <LoginPage title="网易云登录" onClose={handleClose}>
+      <LoginPage title={t('login_title_platform', { name: t('platform_netease_music') })} onClose={handleClose}>
         <LoginScroll>
-          <LoginCard title="手机号登录">
+          <LoginCard title={t('login_phone_method')}>
             <LoginField
               prefix="+86"
               value={phone}
               onChangeText={setPhone}
               onClearText={() => setPhone('')}
               clearBtn
-              placeholder="请输入手机号"
+              placeholder={t('phone_placeholder')}
               keyboardType="phone-pad"
               maxLength={11}
               editable={!logging}
@@ -285,7 +297,7 @@ export default forwardRef<WyPhoneLoginModalType, object>((_, ref) => {
             <LoginField
               value={captcha}
               onChangeText={setCaptcha}
-              placeholder="请输入验证码"
+              placeholder={t('code_placeholder')}
               keyboardType="number-pad"
               maxLength={6}
               editable={!logging}
@@ -294,13 +306,13 @@ export default forwardRef<WyPhoneLoginModalType, object>((_, ref) => {
                   onPress={sendCaptcha}
                   disabled={cooldown > 0 || sending || logging}
                 >
-                  {cooldown > 0 ? `${cooldown}s` : sending ? '发送中' : '获取验证码'}
+                  {cooldown > 0 ? `${cooldown}s` : sending ? t('sending') : t('get_code')}
                 </LoginCodeButton>
               }
             />
           </LoginCard>
-          <LoginButton label={logging ? '登录中...' : '登录'} disabled={logging} onPress={login} />
-          <LoginTip>手机号仅用于接收官方验证码，不会保存在本地。</LoginTip>
+          <LoginButton label={logging ? t('logging_in') : t('login')} disabled={logging} onPress={login} />
+          <LoginTip>{t('phone_only_tip')}</LoginTip>
         </LoginScroll>
         {verifyUrl ? (
           <LoginVerifyOverlay
@@ -313,7 +325,7 @@ export default forwardRef<WyPhoneLoginModalType, object>((_, ref) => {
               mediaPlaybackRequiresUserAction: false,
               allowsBackForwardNavigationGestures: false,
             }}
-            hint="完成上方安全验证后将自动继续操作"
+            hint={t('verify_hint_auto_continue')}
           />
         ) : null}
       </LoginPage>

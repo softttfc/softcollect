@@ -1,10 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AccessibilityInfo, AppState } from 'react-native'
 
-// 2026-12-03: ported from Q-music (simplified — no glass performance mode here).
-// Global shared "reduce motion" state so many controls don't each register system
-// listeners. Treated as reduced until the first query completes, honoring the
-// system's "remove animations" preference from the start.
 let reduced = true
 let initialized = false
 const listeners = new Set<(value: boolean) => void>()
@@ -31,15 +27,12 @@ const init = () => {
     ++revision
     setReduced(value)
   })
-  // Some systems don't dispatch the event when changed in the background; re-check on
-  // foreground.
   AppState.addEventListener('change', (state) => {
     if (state == 'active') refresh()
   })
   refresh()
 }
 
-/** True when animations should run (system reduce-motion is off). */
 export const useInteractionMotion = () => {
   const [value, setValue] = useState(reduced)
   useEffect(() => {

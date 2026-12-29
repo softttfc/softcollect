@@ -22,7 +22,6 @@ import ScriptImportExport, {
 } from './UserApiEditModal/ScriptImportExport'
 import ApiSourceByPlatform from './ApiSourceByPlatform'
 import PluginCard from './PluginCard'
-import ActionBtn from './UserApiUpdateAllButton'
 import UserApiSourceUrlModal, { type UserApiSourceUrlModalType } from './UserApiSourceUrlModal'
 
 const apiSourceList = apiSourceInfo.map((api) => ({
@@ -101,15 +100,12 @@ export default memo(() => {
     void setUserApiAllowShowUpdateAlert(id, enabled)
   }, [])
 
-  // 2026-12-03: 音源自动更新（参考 Q-music）。每个音源卡片有"更新"按钮与"自动更新"
-  // 勾选；卡片上方提供"全部更新"。更新结果按音源显示在卡片 meta 行。
   const [updatingIds, setUpdatingIds] = useState<Record<string, boolean>>({})
-  const [updatingAll, setUpdatingAll] = useState(false)
   const [statusMap, setStatusMap] = useState<Record<string, UserApiUpdateItemResult>>({})
 
   const handleUpdateOne = useCallback(
     async (item: { id: string; name: string; sourceUrl?: string }) => {
-      if (updatingIds[item.id] || updatingAll) return
+      if (updatingIds[item.id]) return
       if (!item.sourceUrl?.trim()) {
         toast(t('user_api_update_no_url'))
         sourceUrlModalRef.current?.show(item.id)
@@ -137,47 +133,17 @@ export default memo(() => {
         })
       }
     },
-    [t, updatingAll, updatingIds]
+    [t, updatingIds]
   )
 
-  const handleUpdateAll = useCallback(async () => {
-    if (updatingAll || !userApiList.length) return
-    setUpdatingAll(true)
-    const nextUpdating: Record<string, boolean> = {}
-    for (const api of userApiList) nextUpdating[api.id] = true
-    setUpdatingIds(nextUpdating)
-    try {
-      const { results, summary } = await updateUserApisFromUrls()
-      setStatusMap((prev) => {
-        const next = { ...prev }
-        for (const item of results) next[item.id] = item
-        return next
+  const handleToggleAutoUpdate = useCallback(
+    (id: string, enabled: boolean) => {
+      void setUserApiAutoUpdate(id, enabled).catch(() => {
+        toast(t('user_api_auto_update_toggle_failed'))
       })
-      toast(
-        t('user_api_update_all_done', {
-          num: summary.updated,
-          unchanged: summary.unchanged,
-          skipped: summary.skipped,
-          failed: summary.failed,
-        })
-      )
-    } catch (error) {
-      toast(
-        error instanceof Error
-          ? `${t('user_api_update_failed')}: ${error.message}`
-          : t('user_api_update_failed')
-      )
-    } finally {
-      setUpdatingIds({})
-      setUpdatingAll(false)
-    }
-  }, [t, updatingAll, userApiList])
-
-  const handleToggleAutoUpdate = useCallback((id: string, enabled: boolean) => {
-    void setUserApiAutoUpdate(id, enabled).catch(() => {
-      toast(t('user_api_auto_update_toggle_failed'))
-    })
-  }, [])
+    },
+    [t]
+  )
 
   const handleShare = useCallback(
     (homepage: string) => {
@@ -226,13 +192,6 @@ export default memo(() => {
       {userApiList.length > 0 ? <ApiSourceByPlatform /> : null}
       {userApiList.length > 0 ? (
         <View style={styles.cards}>
-          {userApiList.length > 1 ? (
-            <ActionBtn
-              label={updatingAll ? t('user_api_updating') : t('user_api_update_all')}
-              onPress={handleUpdateAll}
-              disabled={updatingAll}
-            />
-          ) : null}
           {userApiList.map((api) => {
             const itemStatus = statusMap[api.id]
             const updatingLabel = updatingIds[api.id]
@@ -244,7 +203,9 @@ export default memo(() => {
                     ? t('user_api_status_unchanged')
                     : itemStatus.status === 'skipped'
                       ? t('user_api_update_no_url')
-                      : `${t('user_api_status_failed')}${itemStatus.message ? `: ${itemStatus.message}` : ''}`
+                      : `${t('user_api_status_failed')}${
+                          itemStatus.message ? `: ${itemStatus.message}` : ''
+                        }`
                 : undefined
             return (
               <PluginCard

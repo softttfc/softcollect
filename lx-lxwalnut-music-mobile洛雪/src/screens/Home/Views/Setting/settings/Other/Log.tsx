@@ -1,22 +1,23 @@
 import { memo, useRef, useState, useEffect } from 'react'
 import { View, Clipboard, Text as RNText } from 'react-native'
-import { getLogs, clearLogs, exportLogs } from '@/utils/log'
+import { getLogs, clearLogs } from '@/utils/log'
 
-import SubTitle from '../../components/SubTitle'
-import Button from '../../components/Button'
-import InputItem from '../../components/InputItem'
-import { createStyle, toast } from '@/utils/tools'
+import { toast } from '@/utils/tools'
 import LogConfirmAlert, { type LogConfirmAlertType } from '@/components/common/LogConfirmAlert'
-import CheckBoxItem from '../../components/CheckBoxItem'
 import { useI18n } from '@/lang'
 import Text from '@/components/common/Text'
 import { useSettingValue } from '@/store/setting/hook'
 import { updateSetting } from '@/core/common'
+import AkSwitch from '../../prts/AkSwitch'
+import AkButton from '../../prts/AkButton'
+import { useAk } from '../../prts/useAk'
+import AkField from '../Sync/AkField'
 
 const DEFAULT_MAX_LOG_LINES = 200
 
 export default memo(() => {
   const t = useI18n()
+  const { ak, s } = useAk()
   const alertRef = useRef<LogConfirmAlertType>(null)
   const [logLines, setLogLines] = useState<string[]>([])
   const [isTruncated, setIsTruncated] = useState(false)
@@ -29,7 +30,6 @@ export default memo(() => {
   const isEnableSyncLog = useSettingValue('common.isEnableSyncLog')
   const isEnableXiaoaiLog = useSettingValue('common.isEnableXiaoaiLog')
   const isEnablePluginLog = useSettingValue('common.isEnablePluginLog')
-  const isEnableCarLog = useSettingValue('common.isEnableCarLog')
   const isEnableAudioFxLog = useSettingValue('player.isEnableAudioFxLog')
   const isEnableSoundSetting = useSettingValue('player.isEnableSoundSetting')
   const [maxLogLines, setMaxLogLines] = useState(DEFAULT_MAX_LOG_LINES)
@@ -46,16 +46,6 @@ export default memo(() => {
   const handleCopyAll = () => {
     const text = logLines.join('\n\n')
     copyToClipboard(text)
-  }
-
-  const handleExport = () => {
-    void exportLogs()
-      .then((path) => {
-        toast(`${t('setting_other_log_tip_export_success')}\n${path}`)
-      })
-      .catch(() => {
-        toast(t('setting_other_log_tip_export_failed'))
-      })
   }
 
   const getErrorLog = () => {
@@ -89,27 +79,15 @@ export default memo(() => {
     alertRef.current?.setVisible(true)
   }
 
-  const handleMaxLogLinesChange = (text: string, callback: (value: string) => void) => {
-    if (text === '' || text === undefined) {
-      setMaxLogLines(DEFAULT_MAX_LOG_LINES)
-      callback(String(DEFAULT_MAX_LOG_LINES))
-      return
-    }
+  const commitMaxLines = (text: string) => {
     const num = parseInt(text, 10)
-    if (!isNaN(num) && num > 0) {
-      setMaxLogLines(num)
-      callback(String(num))
-    } else {
-      setMaxLogLines(DEFAULT_MAX_LOG_LINES)
-      callback(String(DEFAULT_MAX_LOG_LINES))
-    }
+    setMaxLogLines(!isNaN(num) && num > 0 ? num : DEFAULT_MAX_LOG_LINES)
   }
 
-  const handleCleanLog = () => {
-    void clearLogs().then(() => {
-      toast(t('setting_other_log_tip_clean_success'))
-      getErrorLog()
-    })
+  const handleCleanLog = async () => {
+    await clearLogs()
+    toast(t('setting_other_log_tip_clean_success'))
+    getErrorLog()
   }
 
   const handleSetEnableLog = (enable: boolean) => {
@@ -131,8 +109,6 @@ export default memo(() => {
     updateSetting({ 'common.isEnableXiaoaiLog': enable })
   const handleSetEnablePluginLog = (enable: boolean) =>
     updateSetting({ 'common.isEnablePluginLog': enable })
-  const handleSetEnableCarLog = (enable: boolean) =>
-    updateSetting({ 'common.isEnableCarLog': enable })
   const handleSetEnableAudioFxLog = (enable: boolean) =>
     updateSetting({ 'player.isEnableAudioFxLog': enable })
 
@@ -143,84 +119,140 @@ export default memo(() => {
     }
   }, [])
 
+  const logItems = [
+    {
+      key: 'account',
+      label: t('setting_other_log_account_log'),
+      value: isEnableAccountLog,
+      disabled: !isEnableLog,
+      onChange: handleSetEnableAccountLog,
+    },
+    {
+      key: 'player',
+      label: t('setting_other_log_player_log'),
+      value: isEnablePlayerLog,
+      disabled: !isEnableLog,
+      onChange: handleSetEnablePlayerLog,
+    },
+    {
+      key: 'search',
+      label: t('setting_other_log_search_log'),
+      value: isEnableSearchLog,
+      disabled: !isEnableLog,
+      onChange: handleSetEnableSearchLog,
+    },
+    {
+      key: 'sync',
+      label: t('setting_other_log_sync_log'),
+      value: isEnableSyncLog,
+      disabled: !isEnableLog,
+      onChange: handleSetEnableSyncLog,
+    },
+    {
+      key: 'xiaoai',
+      label: t('setting_other_log_xiaoai_log'),
+      value: isEnableXiaoaiLog,
+      disabled: !isEnableLog,
+      onChange: handleSetEnableXiaoaiLog,
+    },
+    {
+      key: 'plugin',
+      label: t('setting_other_log_plugin_log'),
+      value: isEnablePluginLog,
+      disabled: !isEnableLog,
+      onChange: handleSetEnablePluginLog,
+    },
+  ].concat(
+    isEnableSoundSetting
+      ? [
+          {
+            key: 'audioFx',
+            label: t('setting_play_audiofx_log'),
+            value: isEnableAudioFxLog,
+            disabled: !isEnableLog,
+            onChange: handleSetEnableAudioFxLog,
+          },
+        ]
+      : []
+  )
+
+  const renderSwitchRow = (
+    key: string,
+    label: string,
+    value: boolean,
+    disabled: boolean,
+    onChange: (check: boolean) => void
+  ) => (
+    <View
+      key={key}
+      style={{
+        minHeight: s(34),
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingLeft: s(16),
+        paddingRight: s(12),
+      }}
+    >
+      <Text size={15} color={ak.fg} numberOfLines={1} style={{ flex: 1, paddingRight: s(8) }}>
+        {label}
+      </Text>
+      <AkSwitch value={value} onChange={onChange} disabled={disabled} />
+    </View>
+  )
+
   return (
     <>
-      <SubTitle title={t('setting_other_log')}>
-        <View style={styles.checkBox}>
-          <CheckBoxItem
-            check={isEnableLog}
-            label={t('setting_other_log_enable_all')}
-            onChange={handleSetEnableLog}
-          />
-          <CheckBoxItem
-            check={isEnableAccountLog}
-            label={t('setting_other_log_account_log')}
-            onChange={handleSetEnableAccountLog}
-            disabled={!isEnableLog}
-          />
-          <CheckBoxItem
-            check={isEnablePlayerLog}
-            label={t('setting_other_log_player_log')}
-            onChange={handleSetEnablePlayerLog}
-            disabled={!isEnableLog}
-          />
-          <CheckBoxItem
-            check={isEnableSearchLog}
-            label={t('setting_other_log_search_log')}
-            onChange={handleSetEnableSearchLog}
-            disabled={!isEnableLog}
-          />
-          <CheckBoxItem
-            check={isEnableSyncLog}
-            label={t('setting_other_log_sync_log')}
-            onChange={handleSetEnableSyncLog}
-            disabled={!isEnableLog}
-          />
-          <CheckBoxItem
-            check={isEnableXiaoaiLog}
-            label={t('setting_other_log_xiaoai_log')}
-            onChange={handleSetEnableXiaoaiLog}
-            disabled={!isEnableLog}
-          />
-          <CheckBoxItem
-            check={isEnablePluginLog}
-            label={t('setting_other_log_plugin_log')}
-            onChange={handleSetEnablePluginLog}
-            disabled={!isEnableLog}
-          />
-          <CheckBoxItem
-            check={isEnableCarLog}
-            label={t('setting_other_log_car_log')}
-            onChange={handleSetEnableCarLog}
-            disabled={!isEnableLog}
-          />
-          {isEnableSoundSetting ? (
-            <CheckBoxItem
-              check={isEnableAudioFxLog}
-              label={t('setting_play_audiofx_log')}
-              onChange={handleSetEnableAudioFxLog}
-              disabled={!isEnableLog}
-            />
-          ) : null}
+      {renderSwitchRow(
+          'enableLog',
+          t('setting_other_log_enable_all'),
+          isEnableLog,
+          false,
+          handleSetEnableLog
+        )}
+        {logItems.map((item) =>
+          renderSwitchRow(item.key, item.label, item.value, Boolean(item.disabled), item.onChange)
+        )}
+        <View
+          style={{
+            minHeight: s(30),
+            flexDirection: 'row',
+            alignItems: 'center',
+            paddingLeft: s(16),
+            paddingRight: s(12),
+          }}
+        >
+          <Text size={14} color={ak.fg} numberOfLines={1} style={{ flex: 1 }}>
+            {t('setting_other_log_clean_all')}
+          </Text>
+          <AkButton
+            size="sm"
+            variant="danger"
+            onPress={() => {
+              void handleCleanLog()
+            }}
+          >
+            {t('setting_other_log_btn_clean')}
+          </AkButton>
         </View>
-        <View style={styles.logLimitRow}>
-          <View style={styles.logLimitInput}>
-            <InputItem
-              label={t('setting_other_log_max_lines')}
+        <View style={{ paddingLeft: s(16), paddingRight: s(12), paddingTop: s(4), paddingBottom: s(2) }}>
+          <Text size={14} color={ak.fg} numberOfLines={1}>
+            {t('setting_other_log_max_lines')}
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: s(6) }}>
+            <AkField
+              inline
+              width={160}
               value={String(maxLogLines)}
-              onChanged={handleMaxLogLinesChange}
+              onCommit={commitMaxLines}
               keyboardType="number-pad"
-              style={styles.compactInput}
             />
-          </View>
-          <View style={styles.logButton}>
-            <Button onPress={openLogModal}>{t('setting_other_log_btn_show')}</Button>
-          </View>
-          <View style={styles.logButton}>
-            <Button onPress={handleExport}>{t('setting_other_log_btn_export')}</Button>
+            <View style={{ width: s(8) }} />
+            <AkButton size="sm" onPress={openLogModal}>
+              {t('setting_other_log_btn_show')}
+            </AkButton>
           </View>
         </View>
-      </SubTitle>
+
       <LogConfirmAlert
         ref={alertRef}
         cancelText={t('setting_other_log_btn_hide')}
@@ -232,7 +264,7 @@ export default memo(() => {
         onMiddle={handleCopyAll}
         showMiddle={logLines.length > 0}
       >
-        <View style={styles.renameContent}>
+        <View style={{ flexGrow: 1, flexShrink: 1, flexDirection: 'column' }}>
           {logLines.length > 0 ? (
             <>
               {isTruncated ? (
@@ -249,30 +281,4 @@ export default memo(() => {
       </LogConfirmAlert>
     </>
   )
-})
-
-const styles = createStyle({
-  checkBox: {
-    paddingBottom: 15,
-    marginLeft: -25,
-  },
-  logLimitRow: {
-    marginLeft: -25,
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-  },
-  logLimitInput: {
-    flex: 1,
-  },
-  compactInput: {
-    maxWidth: 150,
-  },
-  logButton: {
-    marginBottom: 15,
-  },
-  renameContent: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexDirection: 'column',
-  },
 })

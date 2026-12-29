@@ -1,38 +1,35 @@
-import { View } from 'react-native'
-import { useState, useEffect, useRef, useImperativeHandle, forwardRef } from 'react'
-import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/ConfirmAlert'
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from 'react'
+import { PanResponder, Pressable, View } from 'react-native'
+
 import Text from '@/components/common/Text'
-import { createStyle, toast } from '@/utils/tools'
-import CheckBox from '@/components/common/CheckBox'
-import { getLastSelectQuality, saveLastSelectQuality } from '@/utils/data'
+import Image from '@/components/common/Image'
+import AnimatedSlideUpPanel, {
+  PanelDragContext,
+  type AnimatedSlideUpPanelType,
+} from '@/components/common/AnimatedSlideUpPanel'
+import { SHEET, SheetFrame, useSheetPalette } from '@/components/common/menu/sheetKit'
+import { useAk } from '@/screens/Home/Views/Setting/prts/useAk'
+import { useSettingValue } from '@/store/setting/hook'
+import { useWindowSize } from '@/utils/hooks'
+import { getPageScaleSoft } from '@/utils/pixelRatio'
+import { getValidOneDriveAuth } from '@/core/oneDrive/auth'
 import { addTask as addDownloadTask } from '@/core/download'
+import { QUALITY_RANK } from '@/core/music/utils'
 import { fetchAndApplyDetailedQuality } from '@/utils/musicSdk/wy/musicDetail.js'
 import { fetchAndApplyDetailedQuality as fetchQsDetailedQuality } from '@/utils/musicSdk/qs/musicDetail.js'
-import { useSettingValue } from '@/store/setting/hook'
-import { getValidOneDriveAuth } from '@/core/oneDrive/auth'
-import { QUALITY_RANK } from '@/core/music/utils'
-
-interface TitleType {
-  updateTitle: (musicInfo: LX.Music.MusicInfo) => void
-}
-const Title = forwardRef<TitleType, {}>((props, ref) => {
-  const [title, setTitle] = useState('')
-  useImperativeHandle(ref, () => ({
-    updateTitle(musicInfo) {
-      setTitle(
-        global.i18n.t('download_music_title', { name: musicInfo.name, artist: musicInfo.singer })
-      )
-    },
-  }))
-
-  return <Text style={{ marginBottom: 5 }}>{title}</Text>
-})
-
-interface PositionInputType {
-  getText: () => string
-  setText: (text: string) => void
-  focus: () => void
-}
+import { getLastSelectQuality, saveLastSelectQuality } from '@/utils/data'
+import { toast } from '@/utils/tools'
 
 export interface SelectInfo {
   musicInfo: LX.Music.MusicInfo
@@ -41,8 +38,41 @@ export interface SelectInfo {
   listId: string
   single: boolean
 }
+
 const initSelectInfo = {}
-const DOWNLOAD_QUALITY_ORDER = [...QUALITY_RANK].reverse()
+const DOWNLOAD_QUALITY_ORDER = QUALITY_RANK
+
+type SheetTarget = 'local' | 'onedrive' | 'webdav' | 'wycloud'
+
+type QualityId = LX.Quality | '192k'
+
+const QUALITY_LABEL_EN: Partial<Record<QualityId, string>> = {
+  master: 'Master',
+  atmos_plus: 'Atmos2.0',
+  atmos: 'Atmos',
+  hires: 'Hi-Res',
+  flac: 'FLAC',
+  '320k': '320K',
+  '192k': '192K',
+  '128k': '128K',
+}
+
+const TARGET_MENU_LABEL: Record<SheetTarget, string> = {
+  local: '下载到本地',
+  onedrive: '上传到 OneDrive',
+  webdav: '上传到 WebDAV',
+  wycloud: '上传到网易云盘',
+}
+
+interface MusicOption {
+  id: QualityId
+  size?: string | null
+}
+
+interface QualityEntry {
+  type: QualityId
+  size?: string | null
+}
 
 interface MusicDownloadModalProps {
   onDownloadInfo: (info: LX.Music.MusicInfo) => void
@@ -52,86 +82,81 @@ export interface MusicDownloadModalType {
   show: (info: LX.Music.MusicInfo) => void
 }
 
-export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
-  ({ onDownloadInfo }, ref) => {
-    const alertRef = useRef<ConfirmAlertType>(null)
-    const titleRef = useRef<TitleType>(null)
-    const selectedInfo = useRef<LX.Music.MusicInfo>(initSelectInfo as LX.Music.MusicInfo)
-    const [selectedQuality, setSelectedQuality] = useState<LX.Quality>('128k')
-    const selectedQualityRef = useRef<LX.Quality>('128k')
-    const hasUserSelectedQuality = useRef(false)
-    const [selectedTarget, setSelectedTarget] = useState<
-      'local' | 'onedrive' | 'webdav' | 'wycloud'
-    >('local')
-    const [playQualityList, setPlayQualityList] = useState<MusicOption[]>([])
-    const [visible, setVisible] = useState(false)
-    const showOneDriveDownload = useSettingValue('menu.downloadOneDrive')
-    const showWebDavDownload = useSettingValue('menu.downloadWebDav')
-    const showWyCloudDownload = useSettingValue('menu.downloadWyCloud')
-    const wyCookie = useSettingValue('common.wy_cookie')
+function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownloadModalType>) {
+  const { ak } = useAk()
+  const { palette } = useSheetPalette()
+  const { width: windowWidth, height: windowHeight } = useWindowSize()
+  const s = useCallback(
+    (v: number) => Math.round(v * getPageScaleSoft(windowWidth || 360)),
+    [windowWidth]
+  )
+  const sheetRef = useRef<AnimatedSlideUpPanelType>(null)
+  const selectedInfo = useRef<LX.Music.MusicInfo>(initSelectInfo as LX.Music.MusicInfo)
+  const selectedQualityRef = useRef<QualityId>('128k')
+  const hasUserSelectedQuality = useRef(false)
 
-    const selectQuality = (quality: LX.Quality) => {
-      selectedQualityRef.current = quality
-      setSelectedQuality(quality)
-    }
+  const [selectedQuality, setSelectedQuality] = useState<QualityId>('128k')
+  const [selectedTarget, setSelectedTarget] = useState<SheetTarget>('local')
+  const [playQualityList, setPlayQualityList] = useState<MusicOption[]>([])
+  const [visible, setVisible] = useState(false)
+  const [coverError, setCoverError] = useState(false)
+  const [track, setTrack] = useState({ name: '', singer: '', source: '', cover: '' })
 
-    useEffect(() => {
-      if (!visible || !playQualityList.length) return
+  const showOneDriveDownload = useSettingValue('menu.downloadOneDrive')
+  const showWebDavDownload = useSettingValue('menu.downloadWebDav')
+  const showWyCloudDownload = useSettingValue('menu.downloadWyCloud')
+  const wyCookie = useSettingValue('common.wy_cookie')
 
-      const applyLastQuality = async () => {
-        if (selectedInfo.current.source === 'bilibili') {
-          const quality192k = playQualityList.find((q) => q.id === '192k')
-          if (quality192k && !hasUserSelectedQuality.current) selectQuality('192k')
-          return
-        }
+  const selectQuality = useCallback((quality: QualityId) => {
+    selectedQualityRef.current = quality
+    setSelectedQuality(quality)
+  }, [])
 
-        const lastQuality = await getLastSelectQuality()
-        if (hasUserSelectedQuality.current) return
-        const qualityExists = playQualityList.some((q) => q.id === lastQuality)
-        selectQuality(qualityExists ? lastQuality : playQualityList[0].id)
+  useEffect(() => {
+    if (!visible || !playQualityList.length) return
+
+    const applyLastQuality = async () => {
+      const source = selectedInfo.current.source as string
+      if (source === 'bilibili') {
+        const quality192k = playQualityList.find((q) => q.id === ('192k' as QualityId))
+        if (quality192k && !hasUserSelectedQuality.current) selectQuality('192k')
+        return
       }
 
-      void applyLastQuality()
-    }, [visible, playQualityList])
-
-    const calcQualitys = (musicInfo: LX.Music.MusicInfo) => {
-      const names = new Map<LX.Quality, string>([
-        ['128k', global.i18n.t('128k')],
-        ['192k', '192k'],
-        ['320k', global.i18n.t('320k')],
-        ['flac', global.i18n.t('flac')],
-        ['hires', global.i18n.t('hires')],
-        ['atmos', global.i18n.t('atmos')],
-        ['atmos_plus', global.i18n.t('atmos_plus')],
-        ['master', global.i18n.t('master')],
-      ])
-      const qualitys = musicInfo.meta?.qualitys ?? []
-      const qualityMap = new Map(
-        qualitys.map(({ type, size }) => [
-          type,
-          { id: type, name: names.get(type) ?? '未知', size },
-        ])
-      )
-      setPlayQualityList(
-        DOWNLOAD_QUALITY_ORDER.flatMap((id) => {
-          const option = qualityMap.get(id)
-          return option ? [option] : []
-        })
+      const lastQuality = await getLastSelectQuality()
+      if (hasUserSelectedQuality.current) return
+      const qualityExists = playQualityList.some((q) => q.id === lastQuality)
+      selectQuality(
+        qualityExists ? lastQuality : playQualityList[playQualityList.length - 1].id
       )
     }
 
-    useImperativeHandle(ref, () => ({
+    void applyLastQuality()
+  }, [visible, playQualityList, selectQuality])
+
+  const calcQualitys = useCallback((musicInfo: LX.Music.MusicInfo) => {
+    const qualitys: QualityEntry[] =
+      (musicInfo.meta as { qualitys?: QualityEntry[] } | undefined)?.qualitys ?? []
+    setPlayQualityList(
+      DOWNLOAD_QUALITY_ORDER.flatMap((id) => {
+        const option = qualitys.find((item) => item.type === id)
+        return option ? [{ id: option.type, size: option.size }] : []
+      })
+    )
+  }, [])
+
+  useImperativeHandle(
+    ref,
+    () => ({
       async show(info) {
+        const cover = (info.meta as { picUrl?: string } | undefined)?.picUrl ?? ''
         hasUserSelectedQuality.current = false
         selectedInfo.current = info
-        titleRef.current?.updateTitle(info)
+        setCoverError(false)
+        setTrack({ name: info.name, singer: info.singer, source: info.source ?? '', cover })
         calcQualitys(info)
-
-        if (visible) {
-          alertRef.current?.setVisible(true)
-        } else {
-          setVisible(true)
-        }
+        setVisible(true)
+        sheetRef.current?.setVisible(true)
 
         if (info.source === 'wy' && !info.meta._full) {
           const detailedInfo = await fetchAndApplyDetailedQuality(
@@ -144,163 +169,222 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
             selectedInfo.current = detailedInfo
             calcQualitys(detailedInfo)
           }
-        } else if (info.source === 'qs') {
-          // 汽水搜索不带体积，打开弹窗时按 seo_track 补真实体积。
-          // force=true：即使插件接管也展示汽水内置档位（320k/128k）的参考体积，
-          // 否则 qualitys 里 size 一直是空，弹窗音质后面不显示大小。
-          const detailedInfo = await fetchQsDetailedQuality(
-            info as LX.Music.MusicInfoOnline,
-            true
-          )
+        } else if ((info.source as string) === 'qs') {
+          const detailedInfo = await fetchQsDetailedQuality(info as LX.Music.MusicInfoOnline)
           if (detailedInfo !== info) {
             selectedInfo.current = detailedInfo
             calcQualitys(detailedInfo)
           }
         }
       },
-    }))
+    }),
+    [calcQualitys]
+  )
 
-    useEffect(() => {
-      if (visible) {
-        alertRef.current?.setVisible(true)
-      }
-    }, [visible])
+  const close = useCallback(() => {
+    sheetRef.current?.setVisible(false)
+    setVisible(false)
+  }, [])
 
-    const handleDownloadMusic = async () => {
-      const target =
-        selectedTarget === 'webdav'
-          ? 'webdav'
-          : selectedTarget === 'wycloud'
-            ? 'wycloud'
-            : showOneDriveDownload && selectedTarget === 'onedrive'
-              ? 'onedrive'
-              : 'local'
-      if (target === 'onedrive') {
-        try {
-          await getValidOneDriveAuth()
-        } catch (error: any) {
-          toast(
-            `OneDrive 未登录或授权已过期，请重新登录：${error.message ?? String(error)}`,
-            'long'
-          )
-          return
-        }
-      }
-      if (target === 'wycloud' && !wyCookie) {
-        toast('未设置网易云 Cookie，请先登录网易云音乐', 'long')
+  const targets = useMemo(() => {
+    const list: SheetTarget[] = ['local']
+    if (showOneDriveDownload) list.push('onedrive')
+    if (showWebDavDownload) list.push('webdav')
+    if (showWyCloudDownload && wyCookie) list.push('wycloud')
+    return list
+  }, [showOneDriveDownload, showWebDavDownload, showWyCloudDownload, wyCookie])
+
+  const qualityLabel = (id: QualityId) => QUALITY_LABEL_EN[id] ?? id
+
+  const handleSelectQuality = useCallback(
+    (id: QualityId) => {
+      hasUserSelectedQuality.current = true
+      selectQuality(id)
+    },
+    [selectQuality]
+  )
+
+  const handleDownloadMusic = useCallback(async () => {
+    const target: SheetTarget =
+      selectedTarget === 'webdav'
+        ? 'webdav'
+        : selectedTarget === 'wycloud'
+          ? 'wycloud'
+          : showOneDriveDownload && selectedTarget === 'onedrive'
+            ? 'onedrive'
+            : 'local'
+    if (target === 'onedrive') {
+      try {
+        await getValidOneDriveAuth()
+      } catch (error: any) {
+        toast(`OneDrive 未登录或授权已过期，请重新登录：${error.message ?? String(error)}`, 'long')
         return
       }
-      const quality = selectedQualityRef.current
-      void saveLastSelectQuality(quality)
-      alertRef.current?.setVisible(false)
-      addDownloadTask(selectedInfo.current, quality, false, target)
-      setTimeout(() => {
-        selectQuality(selectedInfo.current.source === 'bilibili' ? '192k' : '128k')
-        setSelectedTarget('local')
-      }, 300)
     }
-
-    interface MusicOption {
-      id: LX.Quality
-      name: string
-      size?: string | null
+    if (target === 'wycloud' && !wyCookie) {
+      toast('未设置网易云 Cookie，请先登录网易云音乐', 'long')
+      return
     }
+    const quality = selectedQualityRef.current
+    void saveLastSelectQuality(quality as LX.Quality)
+    close()
+    addDownloadTask(selectedInfo.current, quality as LX.Quality, false, target)
+    setTimeout(() => {
+      selectQuality((selectedInfo.current.source as string) === 'bilibili' ? '192k' : '128k')
+      setSelectedTarget('local')
+    }, 300)
+  }, [selectedTarget, showOneDriveDownload, wyCookie, close, selectQuality])
 
-    const Item = ({ id, name }: { id: LX.Quality; name: string }) => {
-      const isActive = selectedQuality === id
-      return (
-        <CheckBox
-          marginRight={8}
-          check={isActive}
-          label={name}
-          onChange={() => {
-            hasUserSelectedQuality.current = true
-            selectQuality(id)
-            console.log(
-              `[DOWNLOAD][quality_select] song=${selectedInfo.current.name} | source=${selectedInfo.current.source} | quality=${id}`
-            )
-          }}
-          need
-        />
-      )
-    }
+  const dragApi = useContext(PanelDragContext)
+  // Whole sheet follows the finger; nothing inside scrolls independently.
+  const dragResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+      onPanResponderMove: (_, g) => {
+        if (!dragApi) return
+        dragApi.dragY.value = Math.max(0, g.dy)
+      },
+      onPanResponderRelease: (_, g) => {
+        dragApi?.onDragEnd(Math.max(0, g.dy))
+      },
+      onPanResponderTerminate: (_, g) => {
+        dragApi?.onDragEnd(0)
+        if (dragApi) dragApi.dragY.value = 0
+      },
+    })
+  ).current
 
-    return visible ? (
-      <ConfirmAlert ref={alertRef} onConfirm={handleDownloadMusic} onHide={() => setVisible(false)}>
-        <View style={styles.content}>
-          <Title ref={titleRef} />
-          {showOneDriveDownload || showWebDavDownload || showWyCloudDownload ? (
-            <View style={styles.targetList}>
-              <CheckBox
-                marginRight={8}
-                check={selectedTarget === 'local'}
-                label="下载到本地"
-                onChange={() => setSelectedTarget('local')}
-                need
-              />
-              {showOneDriveDownload ? (
-                <CheckBox
-                  marginRight={8}
-                  check={selectedTarget === 'onedrive'}
-                  label="下载到 OneDrive"
-                  onChange={() => setSelectedTarget('onedrive')}
-                  need
-                />
-              ) : null}
-              {showWebDavDownload ? (
-                <CheckBox
-                  marginRight={8}
-                  check={selectedTarget === 'webdav'}
-                  label="下载到 WebDAV"
-                  onChange={() => setSelectedTarget('webdav')}
-                  need
-                />
-              ) : null}
-              {showWyCloudDownload ? (
-                <CheckBox
-                  marginRight={8}
-                  check={selectedTarget === 'wycloud'}
-                  label="下载到网易云盘"
-                  onChange={() => setSelectedTarget('wycloud')}
-                  need
-                />
-              ) : null}
-            </View>
-          ) : null}
-          <View style={styles.list}>
-            {playQualityList.map((item) => (
-              <Item
-                name={item.name + (item.size ? ` (${item.size})` : '')}
-                id={item.id}
-                key={item.id}
-              />
-            ))}
+  const sourceLabel = track.source ? track.source.toUpperCase() : ''
+  const coverInitial = track.name ? track.name.trim().charAt(0) : '♪'
+
+  return (
+    <AnimatedSlideUpPanel
+      ref={sheetRef}
+      inline
+      onHide={() => {
+        setVisible(false)
+      }}
+    >
+      <View style={{ justifyContent: 'flex-end' }} {...dragResponder.panHandlers}>
+        <SheetFrame title="选择下载音质" onDragClose={close}>
+          <View
+            style={{
+              marginHorizontal: s(SHEET.padX),
+              marginTop: s(2),
+              borderRadius: s(16),
+              backgroundColor: palette.card,
+              overflow: 'hidden',
+            }}
+          >
+            {targets.map((id) => {
+              const active = selectedTarget === id
+              return (
+                <Pressable
+                  key={id}
+                  onPress={() => {
+                    setSelectedTarget(id)
+                  }}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
+                  style={{
+                    height: s(50),
+                    justifyContent: 'center',
+                    paddingHorizontal: s(16),
+                  }}
+                >
+                  <Text
+                    size={14}
+                    color={active ? palette.accent : palette.fg}
+                    numberOfLines={1}
+                    style={{ fontWeight: active ? '600' : '400' }}
+                  >
+                    {TARGET_MENU_LABEL[id]}
+                  </Text>
+                </Pressable>
+              )
+            })}
           </View>
-        </View>
-      </ConfirmAlert>
-    ) : null
-  }
-)
 
-const styles = createStyle({
-  content: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexDirection: 'column',
-  },
-  input: {
-    flexGrow: 1,
-    flexShrink: 1,
-    minWidth: 260,
-    borderRadius: 4,
-  },
-  list: {
-    flexDirection: 'column',
-    flexWrap: 'nowrap',
-  },
-  targetList: {
-    flexDirection: 'column',
-    flexWrap: 'nowrap',
-    marginBottom: 8,
-  },
-})
+          <View
+            style={{
+              marginHorizontal: s(SHEET.padX),
+              marginTop: s(10),
+              borderRadius: s(16),
+              backgroundColor: palette.card,
+              overflow: 'hidden',
+            }}
+          >
+            {playQualityList.map((item) => {
+              const active = selectedQuality === item.id
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={() => {
+                    handleSelectQuality(item.id)
+                  }}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
+                  style={{
+                    height: s(44),
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    paddingHorizontal: s(16),
+                  }}
+                >
+                  <Text
+                    size={14}
+                    color={active ? palette.accent : palette.fg}
+                    numberOfLines={1}
+                    style={{ flexGrow: 1, flexShrink: 1, fontWeight: active ? '600' : '400' }}
+                  >
+                    {qualityLabel(item.id)}
+                  </Text>
+                  <Text size={12.5} color={palette.fg2} numberOfLines={1}>
+                    {item.size ?? '--'}
+                  </Text>
+                </Pressable>
+              )
+            })}
+          </View>
+
+          <View
+            style={{
+              paddingHorizontal: s(SHEET.padX),
+              paddingTop: s(12),
+              paddingBottom: s(12),
+            }}
+          >
+            <Pressable
+              onPress={() => {
+                void handleDownloadMusic()
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`${TARGET_MENU_LABEL[selectedTarget]} ${qualityLabel(selectedQuality)}`}
+              style={({ pressed }) => ({
+                height: s(48),
+                borderRadius: s(14),
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: palette.accent,
+                opacity: pressed ? 0.88 : 1,
+              })}
+            >
+              <Text
+                size={15}
+                color={palette.accentFg}
+                numberOfLines={1}
+                style={{ fontWeight: '700' }}
+              >
+                {TARGET_MENU_LABEL[selectedTarget]} {qualityLabel(selectedQuality)}
+              </Text>
+            </Pressable>
+          </View>
+        </SheetFrame>
+      </View>
+    </AnimatedSlideUpPanel>
+  )
+}
+
+export default forwardRef(MusicDownloadModal)

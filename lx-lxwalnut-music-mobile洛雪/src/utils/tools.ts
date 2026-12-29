@@ -13,6 +13,7 @@ import {
 } from 'react-native'
 // import ExtraDimensions from 'react-native-extra-dimensions-android'
 import Clipboard from '@react-native-clipboard/clipboard'
+import { localizeZhTw } from '@/lang/zhTw'
 import { storageDataPrefix } from '@/config/constant'
 import {
   gzipFile,
@@ -37,7 +38,6 @@ import BackgroundTimer from 'react-native-background-timer'
 import { setSpText, getLayoutScale } from './pixelRatio'
 import { toOldMusicInfo } from './index'
 import { stringMd5 } from 'react-native-quick-md5'
-import { windowSizeTools } from '@/utils/windowSizeTools'
 
 // https://stackoverflow.com/a/47349998
 export const getDeviceLanguage = async () => {
@@ -153,7 +153,7 @@ export const toast = (
       offset = 120
       break
   }
-  ToastAndroid.showWithGravityAndOffset(message, _duration, _position, 0, offset)
+  ToastAndroid.showWithGravityAndOffset(localizeZhTw(message), _duration, _position, 0, offset)
 }
 
 export const openUrl = async (url: string): Promise<void> =>
@@ -166,7 +166,12 @@ export const openAccelUrl = async (url: string): Promise<void> => {
 }
 
 export const assertApiSupport = (source: LX.Source): boolean => {
-  return source == 'local' || source == 'bilibili' || global.lx.qualityList[source] != null
+  return (
+    source == 'local' ||
+    source == 'bilibili' ||
+    source == 'qs' ||
+    global.lx.qualityList[source] != null
+  )
 }
 
 export const exitApp = () => {
@@ -590,7 +595,10 @@ export interface RowInfo {
 
 export type RowInfoType = 'full' | 'medium' | 'single'
 
-export const getRowInfo = (type: RowInfoType = 'full'): RowInfo => {
+export const getRowInfo = (
+  type: RowInfoType = 'full',
+  window?: Pick<ScaledSize, 'width' | 'height'>
+): RowInfo => {
   if (type == 'single') {
     return {
       rowNum: undefined,
@@ -598,9 +606,9 @@ export const getRowInfo = (type: RowInfoType = 'full'): RowInfo => {
     }
   }
 
-  const win = Dimensions.get('window')
-  let isMultiRow = isHorizontalMode(win.width, win.height)
-  if (type == 'medium' && win.width / win.height < 1.8) isMultiRow = false
+  const { width, height } = window ?? Dimensions.get('window')
+  let isMultiRow = isHorizontalMode(width, height)
+  if (type == 'medium' && width / height < 1.8) isMultiRow = false
   return {
     rowNum: isMultiRow ? 2 : undefined,
     rowWidth: isMultiRow ? '50%' : '100%',

@@ -1,32 +1,74 @@
 import { memo, type ReactNode } from 'react'
 import { View, type StyleProp, type ViewStyle } from 'react-native'
-import Text from '@/components/common/Text'
-import { useTheme } from '@/store/theme/hook'
-import { createStyle } from '@/utils/tools'
 
-interface CardProps {
+import Text from '@/components/common/Text'
+import { STATS, useStatsTokens } from './tokens'
+
+interface Props {
   title: string
+  note?: string
   desc?: string
   right?: ReactNode
-  children: ReactNode
+  children?: ReactNode
   style?: StyleProp<ViewStyle>
 }
 
-export default memo(({ title, desc, right, children, style }: CardProps) => {
-  const theme = useTheme()
+export const SectionCard = memo(({ title, note, desc, right, children, style }: Props) => {
+  const { s, c } = useStatsTokens()
+
   return (
-    <View style={[styles.card, style, { backgroundColor: theme['c-content-background'] }]}>
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <View style={{ ...styles.bar, backgroundColor: theme['c-primary'] }} />
-          <Text size={15} style={styles.title}>
-            {title}
+    <View
+      style={[
+        {
+          backgroundColor: c.card,
+          borderRadius: s(STATS.radius),
+          marginHorizontal: s(STATS.screenPad),
+          marginBottom: s(STATS.gap),
+          padding: s(STATS.cardPad),
+        },
+        style,
+      ]}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: s(STATS.icon) }}>
+        <View
+          style={{
+            width: s(3),
+            height: s(14),
+            borderRadius: s(2),
+            backgroundColor: c.accent,
+            marginRight: s(8),
+          }}
+        />
+        <Text
+          size={STATS.title}
+          color={c.fg}
+          numberOfLines={1}
+          style={{ fontWeight: '700', flexShrink: 1 }}
+        >
+          {title}
+        </Text>
+        {note ? (
+          <Text
+            size={11.5}
+            color={c.fg3}
+            numberOfLines={1}
+            style={{ marginLeft: 'auto', paddingLeft: s(8) }}
+          >
+            {note}
           </Text>
-        </View>
-        {right ?? null}
+        ) : null}
+        {right ? (
+          <View style={{ marginLeft: note ? s(8) : 'auto', paddingLeft: note ? 0 : s(8) }}>
+            {right}
+          </View>
+        ) : null}
       </View>
       {desc ? (
-        <Text size={12} color={theme['c-font-label']} style={styles.desc}>
+        <Text
+          size={12.5}
+          color={c.fg3}
+          style={{ marginTop: s(5), marginLeft: s(11), lineHeight: s(18) }}
+        >
           {desc}
         </Text>
       ) : null}
@@ -36,50 +78,14 @@ export default memo(({ title, desc, right, children, style }: CardProps) => {
 })
 
 export const EmptyTip = memo(({ text }: { text: string }) => {
-  const theme = useTheme()
+  const { s, c } = useStatsTokens()
   return (
-    <View style={styles.empty}>
-      <Text size={13} color={theme['c-font-label']}>
+    <View style={{ paddingVertical: s(22), alignItems: 'center' }}>
+      <Text size={13.5} color={c.fg3}>
         {text}
       </Text>
     </View>
   )
 })
 
-const styles = createStyle({
-  card: {
-    marginHorizontal: 12,
-    marginTop: 12,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingTop: 12,
-    paddingBottom: 14,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  bar: {
-    width: 3,
-    height: 14,
-    borderRadius: 2,
-    marginRight: 7,
-  },
-  title: {
-    fontWeight: '600',
-  },
-  desc: {
-    marginTop: 4,
-    marginLeft: 10,
-  },
-  empty: {
-    paddingVertical: 22,
-    alignItems: 'center',
-  },
-})
+export default SectionCard

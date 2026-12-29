@@ -1,0 +1,6 @@
+{
+  "version": "1.0.1",
+  "url": "https://raw.githubusercontent.com/<你的用户名>/<仓库名>/main/LXSourceForge.exe",
+  "sha256": "8763d8ac4f9a1d27ca3c518b44ab267b1baff87ff5ec2e8378482d8764abac67",
+  "notes": "把 url 换成你的真实 raw 地址；sha256 必须与实际上传的 exe 一致，程序会校验后才替换"
+}

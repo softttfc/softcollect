@@ -282,8 +282,10 @@ const idFixRxp = /\.0$/
 /**
  * Get user lists
  */
-export const getUserLists = async (): Promise<LX.List.UserListInfo[]> => {
-  const list = (await getData<LX.List.UserListInfo[]>(userListKey)) ?? []
+export const getStoredUserLists = async (strict = false) => {
+  const list = await getData<LX.List.UserListInfo[]>(userListKey, strict)
+  if (list == null) return list
+  if (strict && !Array.isArray(list)) throw new Error('本地歌单目录无效')
   for (const info of list) {
     if (info.sourceListId?.endsWith?.('.0')) {
       info.sourceListId = info.sourceListId.replace(idFixRxp, '')
@@ -295,6 +297,7 @@ export const getUserLists = async (): Promise<LX.List.UserListInfo[]> => {
   }
   return list
 }
+export const getUserLists = async () => (await getStoredUserLists()) ?? []
 
 /**
  * Save songs in list
@@ -309,20 +312,21 @@ export const saveUserList = async (listInfo: LX.List.UserListInfo[]) => {
  * @param listId List id
  * @returns
  */
-export const getListMusics = async (listId: string): Promise<LX.Music.MusicInfo[]> => {
-  const list = await getData<LX.Music.MusicInfo[]>(listPrefix + listId)
-  return list ?? []
-}
+export const getStoredListMusics = (listId: string, strict = false) =>
+  getData<LX.Music.MusicInfo[]>(listPrefix + listId, strict)
+export const getListMusics = async (listId: string): Promise<LX.Music.MusicInfo[]> =>
+  (await getStoredListMusics(listId)) ?? []
 
 /**
  * Save songs in list
  * @param listData List data
  */
 export const saveListMusics = async (
-  listData: Array<{ id: string; musics: LX.Music.MusicInfo[] }>
+  listData: Array<{ id: string; musics: LX.Music.MusicInfo[] }>,
+  beforeWrite?: () => void,
 ) => {
-  if (listData.length > 1) {
-    await saveDataMultiple(listData.map((list) => [listPrefix + list.id, list.musics]))
+  if (beforeWrite || listData.length > 1) {
+    await saveDataMultiple(listData.map((list) => [listPrefix + list.id, list.musics]), beforeWrite)
   } else {
     const list = listData[0]
     await saveData(listPrefix + list.id, list.musics)
@@ -377,6 +381,7 @@ export const clearMusicUrl = async (keys?: string[]) => {
 }
 
 const LYRIC_CACHE_VERSION = 3
+export const LYRIC_LX_VERSION = 2
 
 type CachedLyricInfo = LX.Music.LyricInfo & { cacheVersion?: number }
 
@@ -390,6 +395,7 @@ export const getLyric = async (musicInfo: LX.Music.MusicInfo) =>
 export const saveLyric = async (musicInfo: LX.Music.MusicInfo, lyricInfo: LX.Music.LyricInfo) =>
   saveData(`${storageDataPrefix.lyric}${musicInfo.id}`, {
     ...lyricInfo,
+    lxlyricVersion: lyricInfo.lxlyric ? LYRIC_LX_VERSION : undefined,
     cacheVersion: LYRIC_CACHE_VERSION,
   })
 export const clearLyric = async (keys?: string[]) => {
@@ -480,19 +486,64 @@ export const savePlayHistory = async (history: LX.Player.PlayHistoryItem[]) => {
   return saveData(playHistoryStorageKey, history)
 }
 
-export const getPlayHistory = async () => {
-  return getData<LX.Player.PlayHistoryItem[] | null>(playHistoryStorageKey).then(
+export const getPlayHistory = async (strict = false) => {
+  return getData<LX.Player.PlayHistoryItem[] | null>(playHistoryStorageKey, strict).then(
     (history) => history ?? []
   )
 }
 
-export const savePlayStats = async (list: LX.Player.PlayStatsItem[]) => {
-  return saveData(playStatsStorageKey, list)
+const playStatsMonthPrefix = playStatsStorageKey + ':'
+const validStatsMonth = /^\d{4}-(0[1-9]|1[0-2])$/
+
+export const isPlayStatsStorageKey = (key: string) => {
+  // Chunk keys use the parent key followed by a numeric part index.
+  const raw = key.replace(/^@___PART(?:_A)?___/, '')
+  if (raw === playStatsStorageKey) return true
+  if (raw.startsWith(playStatsMonthPrefix)) {
+    const month = raw.slice(playStatsMonthPrefix.length)
+    return validStatsMonth.test(month) ||
+      (raw !== key && /^\d{4}-(0[1-9]|1[0-2])\d+$/.test(month))
+  }
+  return raw !== key && raw.startsWith(playStatsStorageKey) &&
+    /^\d+$/.test(raw.slice(playStatsStorageKey.length))
 }
 
-export const getPlayStats = async () => {
-  return getData<LX.Player.PlayStatsItem[] | null>(playStatsStorageKey).then((list) => list ?? [])
+export const isValidPlayStatsItem = (value: unknown): value is LX.Player.PlayStatsItem => {
+  if (!value || typeof value !== 'object') return false
+  const item = value as Partial<LX.Player.PlayStatsItem>
+  return typeof item.id === 'string' && !!item.id &&
+    typeof item.musicId === 'string' && !!item.musicId &&
+    typeof item.source === 'string' && !!item.source &&
+    typeof item.name === 'string' &&
+    typeof item.playedAt === 'number' && Number.isFinite(item.playedAt) && item.playedAt > 0 &&
+    typeof item.playTime === 'number' && Number.isFinite(item.playTime) &&
+    typeof item.maxTime === 'number' && Number.isFinite(item.maxTime)
 }
+
+const readStats = async (key: string): Promise<LX.Player.PlayStatsItem[] | null> => {
+  const list = await getData<LX.Player.PlayStatsItem[]>(key, true)
+  if (list !== null && (!Array.isArray(list) || !list.every(isValidPlayStatsItem))) {
+    throw new Error(`Invalid playback statistics: ${key}`)
+  }
+  return list
+}
+
+export const getLegacyPlayStats = () => readStats(playStatsStorageKey)
+export const removeLegacyPlayStats = () => removeData(playStatsStorageKey)
+export const getPlayStatsMonth = (month: string) => readStats(playStatsMonthPrefix + month)
+export const savePlayStatsMonth = (month: string, list: LX.Player.PlayStatsItem[]) =>
+  saveData(playStatsMonthPrefix + month, list)
+export const savePlayStatsMonths = (months: Map<string, LX.Player.PlayStatsItem[]>, metadata?: [string, unknown]) => {
+  const data: Array<[string, unknown]> = [...months].map(([month, list]) => [playStatsMonthPrefix + month, list])
+  if (metadata) data.push(metadata)
+  return data.length ? saveDataMultiple(data) : Promise.resolve()
+}
+export const getPlayStatsMonths = async () => (await getAllKeys())
+  .filter(key => key.startsWith(playStatsMonthPrefix) &&
+    validStatsMonth.test(key.slice(playStatsMonthPrefix.length)))
+  .map(key => key.slice(playStatsMonthPrefix.length))
+export const removePlayStatsMonths = (months: string[]) =>
+  removeDataMultiple(months.map(month => playStatsMonthPrefix + month))
 
 let selectedManagedFolder: string | null = ''
 export const getSelectedManagedFolder = async () => {
@@ -551,22 +602,52 @@ export const removeSyncHostHistory = async (index: number) => {
 
 let userApis: LX.UserApi.UserApiInfo[] = []
 let userApisLoaded = false
-export const getUserApiList = async (): Promise<LX.UserApi.UserApiInfo[]> => {
-  userApis = (await getData<LX.UserApi.UserApiInfo[]>(userApiPrefix)) ?? []
-  userApisLoaded = true
+const hadSyncedUserApiIndex = async () => {
+  const { default: settingState } = require('@/store/setting/state') as typeof import('@/store/setting/state')
+  const setting = settingState.setting
+  if (!setting['sync.webdav.url']) return false
+  const { contentTarget, getRecord, hadStoredSources } = require('@/core/sync/webdavSharedState') as typeof import('@/core/sync/webdavSharedState')
+  return hadStoredSources((await getRecord<import('@/core/sync/webdavSharedState').StoredSourceMapping>(contentTarget(setting, 'user_apis.json'))).mapping)
+}
+export const getUserApiList = async (strict = false, expectStored?: boolean): Promise<LX.UserApi.UserApiInfo[]> => {
+  const stored = await getData<LX.UserApi.UserApiInfo[]>(userApiPrefix, strict)
+  if (strict && stored == null && (expectStored || userApis.length ||
+      (await getAllKeys()).some(key => key !== userApiPrefix && key.startsWith(userApiPrefix)) ||
+      (expectStored === undefined && await hadSyncedUserApiIndex()))) {
+    throw new Error('本地音源目录缺失')
+  }
+  const list = stored ?? []
+  if (!Array.isArray(list)) {
+    if (strict) throw new Error('本地音源目录无效')
+    userApis = []
+    userApisLoaded = false
+    return []
+  }
   let updated = false
-  for (const info of userApis) {
+  for (const info of list) {
     if ((info as LX.UserApi.UserApiInfo & { script?: string }).script != null) {
       delete (info as LX.UserApi.UserApiInfo & { script?: string }).script
       updated = true
     }
   }
-  if (updated) await saveData(userApiPrefix, userApis)
-  return [...userApis]
+  if (!strict) {
+    userApis = list
+    userApisLoaded = stored != null
+    if (updated) await saveData(userApiPrefix, userApis)
+  }
+  return [...list]
 }
-export const getUserApiScript = async (id: string): Promise<string> => {
-  const script = (await getData<string>(`${userApiPrefix}${id}`)) ?? ''
-  return script
+export const getUserApiScript = async (id: string, strict = false): Promise<string> => {
+  const script = await getData<string>(`${userApiPrefix}${id}`, strict)
+  if (strict && script != null && typeof script !== 'string') throw new Error('本地音源脚本无效')
+  return script ?? ''
+}
+
+// The UI may show an empty fallback, but a later edit must not persist it as the registry.
+const ensureUserApisLoaded = async () => {
+  if (userApisLoaded) return
+  userApis = await getUserApiList(true)
+  userApisLoaded = true
 }
 
 const INFO_NAMES = {
@@ -599,9 +680,14 @@ const matchInfo = (scriptInfo: string) => {
 
   return infos as Record<keyof typeof INFO_NAMES, string>
 }
-export const addUserApi = async (script: string): Promise<LX.UserApi.UserApiInfo> => {
+export const addUserApi = async (script: string): Promise<LX.UserApi.UserApiInfo | null> => {
   const result = /^\/\*[\S|\s]+?\*\//.exec(script)
   if (!result) throw new Error(global.i18n.t('user_api_add_failed_tip'))
+
+  await ensureUserApisLoaded()
+  for (const { id } of userApis) {
+    if (await getUserApiScript(id) === script) return null
+  }
 
   let scriptInfo = matchInfo(result[0])
 
@@ -612,16 +698,16 @@ export const addUserApi = async (script: string): Promise<LX.UserApi.UserApiInfo
 
     allowShowUpdateAlert: true,
   }
-  if (!userApisLoaded) await getUserApiList()
-  userApis.push(apiInfo)
+  const next = [...userApis, apiInfo]
   await saveDataMultiple([
-    [userApiPrefix, userApis],
+    [userApiPrefix, next],
     [`${userApiPrefix}${apiInfo.id}`, script],
   ])
+  userApis = next
   return apiInfo
 }
 export const removeUserApi = async (ids: string[]) => {
-  if (!userApisLoaded) await getUserApiList()
+  await ensureUserApisLoaded()
 
   const removeMatched = () => {
     const removedKeys: string[] = []
@@ -657,8 +743,8 @@ export const setUserApiIgnoredUpdate = async (id: string, signature: string | nu
   await saveData(userApiPrefix, userApis)
 }
 
-// 2026-12-03: 音源自动更新支持（参考 Q-music）。存储层新增脚本替换与元信息更新。
-// replaceUserApiScript 对比新旧脚本，仅在内容变化时写入并刷新元信息（name/version 等）。
+// Replace the stored script of an existing user api and refresh its meta info.
+// The stored copy is only rewritten when the script content actually changed.
 export const replaceUserApiScript = async (
   id: string,
   script: string
@@ -667,6 +753,7 @@ export const replaceUserApiScript = async (
   apiInfo: LX.UserApi.UserApiInfo
   apiList: LX.UserApi.UserApiInfo[]
 }> => {
+  await ensureUserApisLoaded()
   const targetApi = userApis?.find((api) => api.id == id)
   if (!targetApi) throw new Error('API not found')
   const result = /^\/\*[\S|\s]+?\*\//.exec(script)
@@ -678,6 +765,9 @@ export const replaceUserApiScript = async (
 
   const scriptInfo = matchInfo(result[0])
   scriptInfo.name ||= targetApi.name
+  for (const key of Object.keys(scriptInfo) as Array<keyof typeof scriptInfo>) {
+    if (!scriptInfo[key]) scriptInfo[key] = targetApi[key]
+  }
   Object.assign(targetApi, scriptInfo)
   await saveDataMultiple([
     [userApiPrefix, userApis],
@@ -690,6 +780,7 @@ export const updateUserApiMeta = async (
   id: string,
   patch: { sourceUrl?: string; autoUpdate?: boolean }
 ): Promise<LX.UserApi.UserApiInfo[]> => {
+  await ensureUserApisLoaded()
   const targetApi = userApis?.find((api) => api.id == id)
   if (!targetApi) return [...(userApis ?? [])]
   if (patch.sourceUrl !== undefined) {
@@ -759,13 +850,14 @@ export const getDailyRecCache = async (): Promise<DailyRecCache | null> => {
 }
 
 const playlistTypeKey = storageDataPrefix.playlistType
-let playlistType: 'local' | 'wy' | 'tx'
+type PlaylistType = 'local' | 'wy' | 'tx' | 'kg'
+let playlistType: PlaylistType | undefined
 
-export const getPlaylistType = async (): Promise<string> => {
-  playlistType ??= (await getData<'local' | 'wy' | 'tx'>(playlistTypeKey)) ?? 'local'
+export const getPlaylistType = async (): Promise<PlaylistType> => {
+  playlistType ??= (await getData<PlaylistType>(playlistTypeKey)) ?? 'local'
   return playlistType
 }
-export const savePlaylistType = async (type: 'local' | 'wy' | 'tx') => {
+export const savePlaylistType = async (type: PlaylistType) => {
   playlistType = type
   await saveData(playlistTypeKey, type)
 }

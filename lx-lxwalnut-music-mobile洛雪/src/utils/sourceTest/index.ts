@@ -4,11 +4,12 @@ import {
   getQualityLabel,
   getSourceLogTag,
   qualityLevels,
+  SOURCE_IGNORED_QUALITIES,
   qualityPriority,
   SIZE_ERROR_MB,
 } from './constants'
 import type { SourceId } from './constants'
-import type { QualityResult, SearchMode, SingleSourceTestResult, TestMode } from './types'
+import type { QualityResult, SearchMode, SingleSourceTestResult, TestMode, TestRule } from './types'
 import {
   buildMusicInfo,
   buildOldMusicInfo,
@@ -49,6 +50,7 @@ interface TestSourceParams {
   onProgress?: (msg: string) => void
   testMode?: TestMode
   searchMode?: SearchMode
+  testRule?: TestRule
 }
 
 export const testSource = async ({
@@ -60,6 +62,7 @@ export const testSource = async ({
   onProgress,
   testMode,
   searchMode = 'name',
+  testRule = 'ignore',
 }: TestSourceParams): Promise<SingleSourceTestResult> => {
   const totalStartTime = Date.now()
   const sourceTag = getSourceLogTag(source.id)
@@ -169,7 +172,6 @@ export const testSource = async ({
     }
 
     if (source.id === 'qs' && !byId) {
-      // 汽水搜索结果不带体积，按 seo_track 的 video_meta.size 补一份预期大小
       await enrichQsQuality(oldMusicInfo, musicInfoForApi)
     }
 
@@ -189,6 +191,7 @@ export const testSource = async ({
     const encryptedWarnings: string[] = []
     const permissionWarnings: string[] = []
     let aborted = false
+    const skippedQualities = new Set<string>()
 
     for (let i = 0; i < qualityLevels.length; i++) {
       if (abortController?.signal.aborted) {
@@ -197,6 +200,10 @@ export const testSource = async ({
       }
 
       const quality = qualityLevels[i]
+      if (testRule === 'ignore' && SOURCE_IGNORED_QUALITIES[source.id]?.includes(quality)) {
+        skippedQualities.add(quality)
+        continue
+      }
       const qualityStartTime = Date.now()
 
       if (i > 0) {
@@ -402,7 +409,16 @@ export const testSource = async ({
           continue
         }
 
-        const match = matchQualityBySize(actualSizeRounded ?? 0, qualitySizesNum, SIZE_ERROR_MB)
+        const isDecryptedLocal = source.id === 'qs' && url.startsWith('file://')
+        const match = isDecryptedLocal
+          ? { matchedQualities: [quality], matchedQuality: quality, closestQuality: null }
+          : matchQualityBySize(actualSizeRounded ?? 0, qualitySizesNum, SIZE_ERROR_MB, quality)
+        if (isDecryptedLocal) {
+          sourceTestLog.info(
+            `[${source.name}]   [INFO] ${quality}: CENC 加密档已解谜本地文件，跳过大小匹配`,
+            `[${sourceTag}]   ${quality}: 加密档已解密`
+          )
+        }
         const unplayableReason = classifyPlayability(urlExt)
         const tierLabel = match.matchedQuality
           ? `确认 ${getQualityLabel(match.matchedQuality)}`
@@ -620,7 +636,7 @@ export const testSource = async ({
     const permissions = permissionWarnings.length > 0 ? permissionWarnings : undefined
 
     if (aborted) {
-      const { fullResults, fullStats } = buildFullResults(qualityResults)
+      const { fullResults, fullStats } = buildFullResults(qualityResults, skippedQualities)
       sourceTestLog.event(
         `[${source.name}] ========== 测试被终止（已测 ${qualityLevels.length - fullStats.unavailable} 档） ==========`,
         `[${sourceTag}] 测试被终止`
@@ -643,7 +659,7 @@ export const testSource = async ({
     }
 
     if (testMode === 'full') {
-      const { fullResults, fullStats } = buildFullResults(qualityResults)
+      const { fullResults, fullStats } = buildFullResults(qualityResults, skippedQualities)
       const allErrors = qualityLevels
         .map((q) => qualityResults[q])
         .filter((r) => r && !r.success)

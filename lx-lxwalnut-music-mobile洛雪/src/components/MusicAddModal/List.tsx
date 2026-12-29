@@ -1,15 +1,15 @@
-import { useMemo, useState } from 'react'
-import { ScrollView, TouchableOpacity, View } from 'react-native'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import Image from '@/components/common/Image'
+import { Icon } from '@/components/common/Icon'
+import { useSheetPalette } from '@/components/common/menu/sheetKit'
 
 import Text from '@/components/common/Text'
+import { getListMusics } from '@/core/list'
 import { useMyList } from '@/store/list/hook'
-import ListItem, { styles as listStyles } from './ListItem'
+import { AddListRow, NewListRow } from './AddListRow'
 import CreateUserList from './CreateUserList'
-import { useWindowSize } from '@/utils/hooks'
-import { useTheme } from '@/store/theme/hook'
-import { useI18n } from '@/lang'
-import { createStyle } from '@/utils/tools'
-import { scaleSizeW, scaleSizeH } from '@/utils/pixelRatio'
+import { useAk } from '@/screens/Home/Views/Setting/prts/useAk'
 import {
   useWySubscribedPlaylists,
   useWyUid,
@@ -18,81 +18,68 @@ import {
   useOnDemandPlatformPlaylists,
 } from '@/store/user/hook.ts'
 
-const styles = createStyle({
-  list: {
-    paddingLeft: 15,
-    paddingRight: 2,
-    paddingBottom: 5,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    // backgroundColor: 'rgba(0,0,0,0.2)'
-    // justifyContent: 'center',
-  },
-})
-const MIN_WIDTH = scaleSizeW(150)
-const PADDING = styles.list.paddingLeft + styles.list.paddingRight
-
-const EditListItem = ({
-  itemWidth,
-  playlistType,
-}: {
-  itemWidth: number
-  playlistType: 'local' | 'wy' | 'tx' | 'kg'
-}) => {
-  const [isEdit, setEdit] = useState(false)
-  const theme = useTheme()
-  const t = useI18n()
-
+export const ListHead = ({ count }: { count: number }) => {
+  const { ak, s } = useAk()
   return (
-    <View style={{ ...listStyles.listItem, width: itemWidth }}>
-      <TouchableOpacity
+    <View style={{ height: s(30), flexDirection: 'row', alignItems: 'center' }}>
+      <Text size={11} style={{ fontWeight: '700', color: ak.fgMuted }}>
+        目标列表
+      </Text>
+      <Text
+        size={9}
         style={{
-          ...listStyles.button,
-          borderColor: theme['c-primary-light-200-alpha-700'],
-          borderStyle: 'dashed',
-        }}
-        onPress={() => {
-          setEdit(true)
+          marginLeft: s(8),
+          fontFamily: 'monospace',
+          letterSpacing: s(1),
+          color: ak.fgSubtle,
         }}
       >
-        <Text
-          style={{ opacity: isEdit ? 0 : 1 }}
-          numberOfLines={1}
-          size={14}
-          color={theme['c-button-font']}
-        >
-          {t('list_create')}
-        </Text>
-      </TouchableOpacity>
-      {isEdit ? (
-        <CreateUserList
-          isEdit={isEdit}
-          onHide={() => {
-            setEdit(false)
-          }}
-          playlistType={playlistType}
-        />
-      ) : null}
+        LISTS
+      </Text>
+      <View
+        style={{
+          flexGrow: 1,
+          height: StyleSheet.hairlineWidth,
+          marginHorizontal: s(8),
+          backgroundColor: ak.border,
+        }}
+      />
+      <Text size={9} style={{ fontFamily: 'monospace', fontWeight: '700', color: ak.accent }}>
+        {String(count).padStart(2, '0')}
+      </Text>
     </View>
   )
 }
 
 export default ({
-  musicInfo,
   onPress,
   playlistType,
+  selectedId,
+  selectedIds,
+  multi = false,
+  maxHeight,
+  keyword = '',
+  onContentHeight,
 }: {
-  musicInfo: LX.Music.MusicInfo
   onPress: (listInfo: LX.List.MyListInfo) => void
   playlistType: 'local' | 'wy' | 'tx' | 'kg'
+  selectedId?: string
+  selectedIds?: string[]
+  multi?: boolean
+  maxHeight?: number
+  keyword?: string
+  onContentHeight?: (height: number) => void
 }) => {
-  const windowSize = useWindowSize()
-
+  const { ak, s } = useAk()
+  const { palette } = useSheetPalette()
   const localLists = useMyList()
   const onlinePlaylists = useWySubscribedPlaylists()
   const txPlaylists = useTxSubscribedPlaylists()
   const kgPlaylists = useKgSubscribedPlaylists()
   const uid = useWyUid()
+  const [creating, setCreating] = useState(false)
+  const [localCovers, setLocalCovers] = useState<Record<string, string>>({})
+  const coverTriedRef = useRef<Set<string>>(new Set())
   useOnDemandPlatformPlaylists(playlistType, { createdOnly: true })
 
   const allList = useMemo(() => {
@@ -116,27 +103,191 @@ export default ({
     return localLists
   }, [playlistType, localLists, onlinePlaylists, uid, txPlaylists, kgPlaylists])
 
-  const itemWidth = useMemo(() => {
-    let w = Math.floor(windowSize.width * 0.9 - PADDING)
-    let n = Math.floor(w / MIN_WIDTH)
-    if (n > 10) n = 10
-    return Math.floor((w - 1) / n)
-  }, [windowSize])
+  const visibleList = useMemo(() => {
+    const k = keyword.trim().toLowerCase()
+    if (!k) return allList
+    return allList.filter((p: any) =>
+      String(p.name ?? '')
+        .toLowerCase()
+        .includes(k)
+    )
+  }, [allList, keyword])
+
+  const coverOf = (info: any): string | undefined =>
+    info?.coverImgUrl ||
+    info?.cover ||
+    info?.avatar ||
+    info?.picUrl ||
+    localCovers[String(info?.id)] ||
+    undefined
+
+  const needsCoverOf = (info: any): boolean =>
+    !info?.coverImgUrl && !info?.cover && !info?.avatar && !info?.picUrl
+
+  useEffect(() => {
+    if (playlistType !== 'local') return
+    const pending = allList
+      .filter((list: any) => {
+        const id = String(list.id)
+        if (coverTriedRef.current.has(id)) return false
+        coverTriedRef.current.add(id)
+        return needsCoverOf(list)
+      })
+      .map((list: any) => String(list.id))
+    if (!pending.length) return
+    let alive = true
+    void Promise.all(
+      pending.map(async (id) => {
+        try {
+          const musics = await getListMusics(id)
+          const pic = musics[0]?.meta?.picUrl
+          return [id, typeof pic === 'string' ? pic : ''] as const
+        } catch {
+          return [id, ''] as const
+        }
+      })
+    ).then((entries) => {
+      if (!alive) return
+      const next: Record<string, string> = {}
+      for (const [id, url] of entries) if (url) next[id] = url
+      if (Object.keys(next).length) setLocalCovers((prev) => ({ ...prev, ...next }))
+    })
+    return () => {
+      alive = false
+    }
+  }, [playlistType, allList])
+
+  const countOf = (info: any): number | undefined =>
+    typeof info?.trackCount === 'number'
+      ? info.trackCount
+      : typeof info?.songCount === 'number'
+        ? info.songCount
+        : undefined
+
+  const card = {
+    height: s(56),
+    borderRadius: s(14),
+    backgroundColor: palette.card,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: s(14),
+    paddingHorizontal: s(14),
+  }
+  const coverBox = {
+    width: s(36),
+    height: s(36),
+    borderRadius: s(8),
+    overflow: 'hidden' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    backgroundColor: palette.chip,
+  }
 
   return (
-    <ScrollView style={{ flexGrow: 0, minHeight: scaleSizeH(200) }}>
-      <View style={styles.list} onStartShouldSetResponder={() => true}>
-        {allList.map((info) => (
-          <ListItem
-            key={info.id}
-            listInfo={info}
-            musicInfo={musicInfo}
-            onPress={onPress}
-            width={itemWidth}
+    <View style={{ flex: 1, minHeight: 0 }}>
+      <View style={{ paddingHorizontal: s(12), marginBottom: s(6) }}>
+        {creating ? (
+          <CreateUserList
+            inline
+            isEdit
+            playlistType={playlistType}
+            onHide={() => setCreating(false)}
           />
-        ))}
-        <EditListItem itemWidth={itemWidth} playlistType={playlistType} />
+        ) : (
+          <Pressable
+            onPress={() => setCreating(true)}
+            accessibilityRole="button"
+            style={({ pressed }) => [card, { opacity: pressed ? 0.6 : 1 }]}
+          >
+            <View style={coverBox}>
+              <Icon name="add-music" rawSize={s(20)} color={ak.fgMuted} />
+            </View>
+            <Text size={16} color={ak.fg} numberOfLines={1} style={{ fontWeight: '500' }}>
+              新建歌单
+            </Text>
+          </Pressable>
+        )}
       </View>
-    </ScrollView>
+
+      <ScrollView
+        style={{ flexGrow: 0, flexShrink: 1, maxHeight: maxHeight ?? s(360) }}
+        nestedScrollEnabled
+        showsVerticalScrollIndicator={false}
+        onContentSizeChange={(_, height) => {
+          onContentHeight?.(height)
+        }}
+      >
+        <View style={{ paddingHorizontal: s(12), gap: s(6) }}>
+          {visibleList.map((info: any) => {
+            const id = String(info.id)
+            const selected = selectedIds
+              ? selectedIds.includes(id)
+              : selectedId != null && id === selectedId
+            const cover = coverOf(info)
+            const total = countOf(info)
+            return (
+              <Pressable
+                key={id}
+                onPress={() => onPress(info as LX.List.MyListInfo)}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  card,
+                  selected ? { borderWidth: 1, borderColor: ak.accent } : null,
+                  { opacity: pressed ? 0.6 : 1 },
+                ]}
+              >
+                <View style={coverBox}>
+                  {cover ? (
+                    <Image url={cover} style={{ width: '100%', height: '100%' }} />
+                  ) : (
+                    <Icon name="music_time" rawSize={s(20)} color={ak.fgMuted} />
+                  )}
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text size={15} color={ak.fg} numberOfLines={1} style={{ fontWeight: '600' }}>
+                    {info.name || '未命名列表'}
+                  </Text>
+                  {total != null ? (
+                    <Text
+                      size={12.5}
+                      color={ak.fgMuted}
+                      numberOfLines={1}
+                      style={{ marginTop: s(3) }}
+                    >
+                      {total} 首歌曲
+                    </Text>
+                  ) : null}
+                </View>
+                {multi ? (
+                  <View
+                    style={{
+                      width: s(22),
+                      height: s(22),
+                      borderRadius: s(11),
+                      borderWidth: 1.5,
+                      borderColor: selected ? ak.accent : ak.border,
+                      backgroundColor: selected ? ak.accent : 'transparent',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {selected ? (
+                      <View
+                        style={{
+                          width: s(8),
+                          height: s(8),
+                          borderRadius: s(4),
+                          backgroundColor: ak.accentFg,
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                ) : null}
+              </Pressable>
+            )
+          })}
+        </View>
+      </ScrollView>
+    </View>
   )
 }

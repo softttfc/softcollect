@@ -14,8 +14,11 @@ const EMPTY_IDS: SourceKeywords = { kw: '', kg: '', tx: '', wy: '', mg: '', qs: 
 export const loadSavedKeywords = async (): Promise<SourceKeywords> => {
   try {
     const saved = await AsyncStorage.getItem(STORAGE_KEY)
-    // 旧版本持久化数据没有 qs 键，直接返回会让渲染层的 .trim() 崩溃，必须合并默认值
-    if (saved) return { ...DEFAULT_KEYWORDS, ...JSON.parse(saved) }
+    if (saved) {
+      const merged = { ...DEFAULT_KEYWORDS, ...JSON.parse(saved) } as SourceKeywords
+      if (merged.qs === '晴天') merged.qs = DEFAULT_KEYWORDS.qs
+      return merged
+    }
   } catch {}
   return { ...DEFAULT_KEYWORDS }
 }
@@ -51,7 +54,6 @@ export const saveIds = async (ids: SourceKeywords) => {
 export const loadSavedSettings = async (): Promise<TestSettings> => {
   try {
     const saved = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY)
-    // 同理补齐新增的设置项（testMode/searchMode 等）
     if (saved) return { ...DEFAULT_SETTINGS, ...JSON.parse(saved) }
   } catch {}
   return { ...DEFAULT_SETTINGS }

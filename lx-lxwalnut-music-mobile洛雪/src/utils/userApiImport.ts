@@ -1,5 +1,5 @@
 /**
- * 2026-12-03: user api (音源) auto-update support, ported from Q-music.
+ * User api (plugin) auto-update support.
  * Online import/update accepts valid HTTP(S) links only and script text from
  * successful responses.
  */

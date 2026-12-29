@@ -13,9 +13,6 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Rect;
-import android.hardware.usb.UsbAccessory;
-import android.hardware.usb.UsbDevice;
-import android.hardware.usb.UsbManager;
 import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.net.wifi.WifiInfo;
@@ -23,6 +20,7 @@ import android.net.wifi.WifiManager;
 import android.app.UiModeManager;
 import android.media.AudioManager;
 
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.PowerManager;
 import android.util.Log;
@@ -101,16 +99,17 @@ public class UtilsModule extends ReactContextBaseJavaModule {
   @ReactMethod
   public void verifyManualCookieRequest(String url, String method, ReadableMap headers, String body, Promise promise) {
     HttpUrl target = HttpUrl.parse(url);
-    if (target == null || !target.isHttps() || target.port() != 443
-        || !target.username().isEmpty() || !target.password().isEmpty()) {
+    if (target == null || !target.username().isEmpty() || !target.password().isEmpty()) {
       promise.reject("PROFILE_REQUEST_FAILED", "Account profile request failed");
       return;
     }
     String endpoint = target.host() + target.encodedPath();
-    boolean allowed = (method.equals("POST") && (endpoint.equals("u.y.qq.com/cgi-bin/musicu.fcg")
+    boolean kugouProfile = method.equals("POST") && endpoint.equals("relation.user.kugou.com/v1/get_my_userinfo");
+    boolean allowed = kugouProfile || (method.equals("POST") && (endpoint.equals("u.y.qq.com/cgi-bin/musicu.fcg")
         || endpoint.equals("music.163.com/weapi/nuser/account/get")))
         || (method.equals("GET") && endpoint.equals("c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg"));
-    if (!allowed) {
+    // Kugou's profile endpoint does not present a valid HTTPS certificate for this host.
+    if (!allowed || (target.isHttps() ? target.port() != 443 : !kugouProfile || target.port() != 80)) {
       promise.reject("PROFILE_REQUEST_FAILED", "Account profile request failed");
       return;
     }
@@ -167,40 +166,39 @@ public class UtilsModule extends ReactContextBaseJavaModule {
   private static final String INSET_PREF_NAME = "lx_bottom_inset_cache";
   private static final String INSET_PREF_KEY = "last_inset_px";
   private static volatile int cachedBottomInsetPx = -1;
-
-
-  // 「沉浸式全屏」开关持久化：MainActivity.onCreate 早于 React Native，必须走 SP
   private static final String PREF_SYSTEM_BARS = "lx_system_bars";
   private static final String PREF_IMMERSIVE_FULLSCREEN = "immersive_fullscreen";
   private static volatile boolean immersiveFullscreen = true;
 
   public static boolean isImmersiveFullscreen(Context context) {
-    try {
-      return context.getSharedPreferences(PREF_SYSTEM_BARS, Context.MODE_PRIVATE)
+    return context.getSharedPreferences(PREF_SYSTEM_BARS, Context.MODE_PRIVATE)
         .getBoolean(PREF_IMMERSIVE_FULLSCREEN, true);
-    } catch (Throwable ignored) {
-      return true;
+  }
+
+  public static void configureSystemBarInsets(Window window, boolean enabled) {
+    WindowCompat.setDecorFitsSystemWindows(window, !enabled);
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      WindowManager.LayoutParams params = window.getAttributes();
+      int cutout = enabled ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+          : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+      if (params.layoutInDisplayCutoutMode != cutout) {
+        params.layoutInDisplayCutoutMode = cutout;
+        window.setAttributes(params);
+      }
+    }
+    View content = window.findViewById(android.R.id.content);
+    if (content != null) {
+      // RNN must receive system insets again when edge-to-edge is turned off.
+      ViewCompat.setOnApplyWindowInsetsListener(content,
+          enabled ? (view, insets) -> WindowInsetsCompat.CONSUMED : null);
+      ViewCompat.requestApplyInsets(content);
     }
   }
 
-
-  // 投屏/车机显示环境动态监听：UiMode 变化 + 外屏 add/remove/change。
-  // 用于支持“App 前台时连接/断开车机”自动进入/退出车机模式，而非仅冷启动检测。
   private static final String TAG_CAR_MODE = "CarModeCast";
   private BroadcastReceiver displayConfigReceiver;
   private DisplayManager.DisplayListener displayListener;
-  private android.hardware.display.DisplayManager displayManager;
-
-  // USB 投屏连接状态持久化：车机桌面点击图标拉起 APP 时，USB 插入广播往往
-  // 早已发生（APP 尚未启动/未注册接收器），getDeviceList()/充电状态在 MTP
-  // 投屏模式下也可能读空。用广播把「连着车机」这个事实写入 SharedPreferences，
-  // 查询环境时直接读回，给 JS 一个稳定的进入判据。拔线/EXIT_CAR_MODE 时清除。
-  private static final String CAR_USB_PREF = "lx_car_usb_state";
-  private static final String CAR_USB_CONNECTED_KEY = "usb_connected";
-  private static final String CAR_USB_UPDATED_AT_KEY = "usb_updated_at";
-  /** 超过此时长（毫秒）未更新的连接记录视为过期，避免拔线漏广播导致误判。 */
-  private static final long CAR_USB_STALE_MS = 12L * 60L * 60L * 1000L;
-
+  private DisplayManager displayManager;
 
   private static int readCachedBottomInsetPx(Context context) {
     if (cachedBottomInsetPx >= 0) return cachedBottomInsetPx;
@@ -266,6 +264,7 @@ public class UtilsModule extends ReactContextBaseJavaModule {
   }
 
   private static int resolveBottomInsetPx(Activity activity) {
+    if (!immersiveFullscreen) return 0;
     try {
       int measured = measureBottomInsetPx(activity);
       if (measured > 0) {
@@ -321,8 +320,7 @@ public class UtilsModule extends ReactContextBaseJavaModule {
 
   private static void applyToWindow(Window window, Activity activity) {
     View decorView = window.getDecorView();
-    // 开关关闭时交回系统避让（true = 内容不伸到系统栏下方）
-    WindowCompat.setDecorFitsSystemWindows(window, !immersiveFullscreen);
+    configureSystemBarInsets(window, immersiveFullscreen);
     boolean immersive = navigationBarHidden || statusBarHidden;
     int windowBackground = immersive ? android.graphics.Color.BLACK : android.graphics.Color.TRANSPARENT;
     decorView.setBackgroundColor(windowBackground);
@@ -331,19 +329,17 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     window.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
     if (immersiveFullscreen) {
       window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+      window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
       window.setNavigationBarColor(
-        navigationBarHidden ? android.graphics.Color.BLACK : android.graphics.Color.TRANSPARENT
-      );
+          navigationBarHidden ? android.graphics.Color.BLACK : android.graphics.Color.TRANSPARENT);
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        window.setNavigationBarContrastEnforced(false);
+      }
     } else {
-      // 非沉浸式：让系统自己绘制导航栏，App 不再铺到它下面
-      window.clearFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-      window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+      window.clearFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+          | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
     }
-    int layoutFlags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
-    if (immersiveFullscreen) {
-      layoutFlags |= View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-    }
+    int layoutFlags = systemBarLayoutFlags();
     if (navigationBarHidden || statusBarHidden) {
       layoutFlags |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
     }
@@ -362,13 +358,15 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     Log.i("UtilsModule", "applySystemBarsHidden navigation=" + navigationBarHidden + " status=" + statusBarHidden);
   }
 
+  private static int systemBarLayoutFlags() {
+    return View.SYSTEM_UI_FLAG_LAYOUT_STABLE | (immersiveFullscreen
+        ? View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        : 0);
+  }
+
   private static void applyToDialogDecorView(View decorView, Activity activity) {
     try {
-      int layoutFlags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
-      if (immersiveFullscreen) {
-        layoutFlags |= View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-          | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-      }
+      int layoutFlags = systemBarLayoutFlags();
       if (navigationBarHidden || statusBarHidden) {
         layoutFlags |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
       }
@@ -415,17 +413,15 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     if (currentActivity == null) return;
     applySystemBarsHidden(currentActivity);
   }
-
   @ReactMethod
   public void setImmersiveFullscreen(boolean enabled) {
     immersiveFullscreen = enabled;
-    try {
-      reactContext.getSharedPreferences(PREF_SYSTEM_BARS, Context.MODE_PRIVATE)
+    reactContext.getSharedPreferences(PREF_SYSTEM_BARS, Context.MODE_PRIVATE)
         .edit().putBoolean(PREF_IMMERSIVE_FULLSCREEN, enabled).apply();
-    } catch (Throwable ignored) {}
-    Activity currentActivity = reactContext.getCurrentActivity();
-    if (currentActivity != null) applySystemBarsHidden(currentActivity);
+    Activity activity = reactContext.getCurrentActivity();
+    if (activity != null) applySystemBarsHidden(activity);
   }
+
   private final ReactApplicationContext reactContext;
 
   @ReactMethod
@@ -516,65 +512,25 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     reactContext.registerReceiver(screenOnOffReceiver, theFilter);
   }
 
-  /** 写入 USB 投屏连接状态（供下次冷启动 / 车机点击拉起时读取）。 */
-  private void setCarUsbConnected(boolean connected) {
-    try {
-      SharedPreferences sp =
-          reactContext.getSharedPreferences(CAR_USB_PREF, Context.MODE_PRIVATE);
-      sp.edit()
-          .putBoolean(CAR_USB_CONNECTED_KEY, connected)
-          .putLong(CAR_USB_UPDATED_AT_KEY, System.currentTimeMillis())
-          .apply();
-      Log.i(TAG_CAR_MODE, "[CarModeCast] persisted usbConnected=" + connected);
-    } catch (Throwable t) {
-      Log.w(TAG_CAR_MODE, "[CarModeCast] persist usb state failed", t);
-    }
-  }
-
   /**
-   * 读取持久化的 USB 投屏连接状态，带时间戳防过期：拔线若漏广播，
-   * 一段时间后记录自动失效，避免手机正常使用时被误判为车机。
-   */
-  private boolean isCarUsbConnectedPersisted() {
-    try {
-      SharedPreferences sp =
-          reactContext.getSharedPreferences(CAR_USB_PREF, Context.MODE_PRIVATE);
-      boolean connected = sp.getBoolean(CAR_USB_CONNECTED_KEY, false);
-      long updatedAt = sp.getLong(CAR_USB_UPDATED_AT_KEY, 0L);
-      if (!connected) return false;
-      if (updatedAt <= 0L || System.currentTimeMillis() - updatedAt > CAR_USB_STALE_MS) {
-        return false;
-      }
-      return true;
-    } catch (Throwable t) {
-      Log.w(TAG_CAR_MODE, "[CarModeCast] read persisted usb state failed", t);
-      return false;
-    }
-  }
-
-  /**
-   * 注册显示环境变化监听。UiMode 由 CAR/NORMAL 切换、外屏/投屏 Display 新增或移除、
-   * USB 投屏线拔除时，
-   * 主动通知 JS 重新读取 getDisplayEnvironment() 并判定是否进入/退出车机模式。
-   * 所有注册都包在 try/catch 中，避免个别机型系统服务异常导致模块初始化失败。
+   * Registers display-environment listeners so the JS side can re-render car mode while the app is
+   * in the foreground: UiMode CAR/NORMAL switches, external or cast displays being added/removed,
+   * and USB detach (the most reliable "projection disconnected" signal on vendor cast stacks).
+   * Every registration is guarded so a broken system service cannot break module init.
    */
   private void registerDisplayEnvironmentListeners() {
-    // 1) UiMode / 配置变化（UiModeManager 切 CAR、screenLayout 变化等）
     try {
       IntentFilter configFilter = new IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED);
-      // 部分厂商投屏（vivo JoviInCar / 百度 CarLife）通过 UiModeManager.enableCarMode() 通知。
       configFilter.addAction("android.app.action.ENTER_CAR_MODE");
       configFilter.addAction("android.app.action.EXIT_CAR_MODE");
-      // vivo JoviInCar / 百度 CarLife 走 USB 数据线连接，拔线是"断开投屏"最确定的
-      // 物理信号。部分机型断开后 UiModeManager 仍停留在 CAR、虚拟 Display 也不移除，
-      // 只靠环境信号无法判定断开，因此监听 USB device/accessory detach 广播。
       configFilter.addAction("android.hardware.usb.action.USB_DEVICE_DETACHED");
       configFilter.addAction("android.hardware.usb.action.USB_ACCESSORY_DETACHED");
-      // USB 插入同样监听：CarLife/JoviInCar 通过 USB 连接投屏，插入即视为
-      // 车机侧连接，触发 JS 重新武装并进入车机模式。
       configFilter.addAction("android.hardware.usb.action.USB_DEVICE_ATTACHED");
       configFilter.addAction("android.hardware.usb.action.USB_ACCESSORY_ATTACHED");
+      configFilter.addAction(Intent.ACTION_BATTERY_CHANGED);
       displayConfigReceiver = new BroadcastReceiver() {
+        private Boolean wasUsbPowered;
+
         @Override
         public void onReceive(Context context, Intent intent) {
           String action = intent == null ? null : intent.getAction();
@@ -587,12 +543,13 @@ public class UtilsModule extends ReactContextBaseJavaModule {
           } else if ("android.hardware.usb.action.USB_DEVICE_ATTACHED".equals(action)
               || "android.hardware.usb.action.USB_ACCESSORY_ATTACHED".equals(action)) {
             reason = "usb_attached";
-          }
-          // 持久化 USB 投屏连接状态：插入/CAR 进入 -> 记住连接；拔线/CAR 退出 -> 清除。
-          if ("usb_attached".equals(reason) || "enter_car_mode".equals(reason)) {
-            setCarUsbConnected(true);
-          } else if ("usb_detached".equals(reason) || "exit_car_mode".equals(reason)) {
-            setCarUsbConnected(false);
+          } else if (Intent.ACTION_BATTERY_CHANGED.equals(action)) {
+            boolean usbPowered =
+                (intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) & BatteryManager.BATTERY_PLUGGED_USB) != 0;
+            Boolean previous = wasUsbPowered;
+            wasUsbPowered = usbPowered;
+            if (previous == null || previous == usbPowered) return;
+            reason = usbPowered ? "usb_attached" : "usb_detached";
           }
           Log.i(TAG_CAR_MODE, "[CarModeCast] signal action=" + action + " reason=" + reason);
           utilsEvent.sendDisplayEnvironmentChanged(reason);
@@ -604,10 +561,8 @@ public class UtilsModule extends ReactContextBaseJavaModule {
       Log.w(TAG_CAR_MODE, "[CarModeCast] register config receiver failed", t);
     }
 
-    // 2) 外屏 / 投屏 Display 变化（FLAG_PRESENTATION 类的 Display 新增/移除/变更）
     try {
-      displayManager =
-          (DisplayManager) reactContext.getSystemService(Context.DISPLAY_SERVICE);
+      displayManager = (DisplayManager) reactContext.getSystemService(Context.DISPLAY_SERVICE);
       if (displayManager != null) {
         displayListener = new DisplayManager.DisplayListener() {
           @Override
@@ -636,9 +591,9 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     }
   }
 
-  /** 模块销毁时反注册，避免 ReactContext 泄露。 */
+  /** Unregisters the display listeners when the instance is invalidated to avoid context leaks. */
   @Override
-  public void onCatalystInstanceDestroy() {
+  public void invalidate() {
     try {
       if (displayConfigReceiver != null) {
         reactContext.unregisterReceiver(displayConfigReceiver);
@@ -654,7 +609,7 @@ public class UtilsModule extends ReactContextBaseJavaModule {
       }
     } catch (Throwable ignored) {
     }
-    super.onCatalystInstanceDestroy();
+    super.invalidate();
   }
 
   @ReactMethod
@@ -1925,8 +1880,7 @@ public class UtilsModule extends ReactContextBaseJavaModule {
         promise.resolve(0);
         return;
       }
-      // 非沉浸式时系统已自动避让，再补偿会重复抬高底部
-      int bottom = immersiveFullscreen ? resolveBottomInsetPx(currentActivity) : 0;
+      int bottom = resolveBottomInsetPx(currentActivity);
       lastReportedBottomInsetPx = Math.max(bottom, 0);
       promise.resolve(lastReportedBottomInsetPx);
     } catch (Throwable e) {
@@ -1955,21 +1909,11 @@ public class UtilsModule extends ReactContextBaseJavaModule {
   }
 
   /**
-   * 读取当前显示环境，供 JS 判断车机/外屏/大屏场景。
+   * Reads the current display environment so JS can decide whether to enter car/landscape mode.
    *
-   * 普通手机不会命中任何条件：UiMode 为 normal、无 presentation 外屏、
-   * smallestScreenWidthDp 通常远小于 600。车机投屏时系统通常会创建带
-   * FLAG_PRESENTATION 的显示（Miracast / 桌面模式 / 厂商投屏均如此），
-   * 或把 UiMode 切换为 CAR/DESK；Android Automotive 设备则带有
-   * FEATURE_AUTOMOTIVE。以上任一情况都视为需要自动横屏的环境。
-   */
-  /**
-   * 读取当前显示环境，供 JS 判断车机 / 投屏 / 外屏 / 大屏场景。
-   *
-   * 参考 26.09.20 的自动识别逻辑：以 UiModeManager.getCurrentModeType() 的
-   * UI_MODE_TYPE_CAR(3) 为首要信号；同时兼容厂商投屏（vivo JoviInCar / 百度
-   * CarLife）只改 Configuration.uiMode、只创建 virtual display 或只发
-   * ENTER_CAR_MODE 广播、只把 Activity 强制横屏的情况。
+   * <p>A normal phone matches none of the conditions. Car projection usually creates a display with
+   * FLAG_PRESENTATION (Miracast / desktop mode / vendor cast) or switches UiMode to CAR/DESK, while
+   * Android Automotive devices carry FEATURE_AUTOMOTIVE.
    */
   @ReactMethod
   public void getDisplayEnvironment(Promise promise) {
@@ -1981,65 +1925,11 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     boolean extraDisplay = false;
     boolean systemLandscape = false;
     boolean largeScreen = false;
-    int currentDisplayId = Display.DEFAULT_DISPLAY;
-    boolean onExternalDisplay = false;
     int smallestScreenWidthDp = 0;
     int widthDp = 0;
     int heightDp = 0;
     int displayCount = 0;
-    // USB 数据线连接：JoviInCar / 百度 CarLife 走 USB 投屏，手机端通常作为
-    // USB accessory（AOA）或 USB device 接入。这是「车机侧连接」最稳定的
-    // 物理信号——镜像投屏下 UiMode / 外屏 / 方向都可能不变，但 USB 一定连着。
-    // 用它是为了让「车机桌面点击图标拉起 APP」也能稳定进入车机模式。
-    boolean usbConnected = false;
-    boolean usbPlugged = false;
-
-    try {
-      UsbManager usbManager =
-          (UsbManager) reactContext.getSystemService(Context.USB_SERVICE);
-      if (usbManager != null) {
-        UsbAccessory[] accessories = usbManager.getAccessoryList();
-        if (accessories != null && accessories.length > 0) usbConnected = true;
-        java.util.HashMap<String, UsbDevice> devices = usbManager.getDeviceList();
-        if (devices != null && !devices.isEmpty()) usbConnected = true;
-      }
-    } catch (Throwable ignored) {
-      usbConnected = false;
-    }
-    // 部分机型投屏时手机处于 MTP/充电态，accessory/device 列表为空；
-    // 电池广播的 PLUGGED_USB 作为补充判据（仅用于诊断与重新武装，不单独进入）。
-    try {
-      android.content.IntentFilter batteryFilter =
-          new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED);
-      android.content.Intent battery =
-          reactContext.registerReceiver(null, batteryFilter);
-      if (battery != null) {
-        int plugged = battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0);
-        usbPlugged = plugged == android.os.BatteryManager.BATTERY_PLUGGED_USB;
-      }
-    } catch (Throwable ignored) {
-      usbPlugged = false;
-    }
-    // 查询式检测在 MTP 投屏下可能读空；并入此前由广播持久化的连接记录，
-    // 让「车机桌面点击拉起」也能拿到稳定的 USB 连接事实。
-    boolean usbPersisted = isCarUsbConnectedPersisted();
-    if (usbPersisted) usbConnected = true;
-
-    // APP 自身窗口所在屏：从手机桌面点图标时是默认屏，从车机桌面点图标
-    // 拉起时系统可能把窗口直接放到外接屏，这是一个明确的车机侧发起信号。
-    try {
-      Activity currentActivity = reactContext.getCurrentActivity();
-      if (currentActivity != null) {
-        View decorView = currentActivity.getWindow().getDecorView();
-        Display currentDisplay = decorView.getDisplay();
-        if (currentDisplay != null) {
-          currentDisplayId = currentDisplay.getDisplayId();
-          onExternalDisplay = currentDisplayId != Display.DEFAULT_DISPLAY;
-        }
-      }
-    } catch (Throwable ignored) {
-      // 窗口尚未 attach 时拿不到 display，退化为下面的系统级信号判断
-    }
+    boolean onExternalDisplay = false;
 
     try {
       UiModeManager uiModeManager =
@@ -2048,9 +1938,14 @@ public class UtilsModule extends ReactContextBaseJavaModule {
       carMode = uiMode == Configuration.UI_MODE_TYPE_CAR;
       deskMode = uiMode == Configuration.UI_MODE_TYPE_DESK;
 
-      Configuration configuration = reactContext.getResources().getConfiguration();
+      Activity activity = reactContext.getCurrentActivity();
+      Configuration configuration = (activity == null ? reactContext : activity)
+          .getResources().getConfiguration();
+      if (activity != null) {
+        Display display = activity.getWindowManager().getDefaultDisplay();
+        onExternalDisplay = display != null && display.getDisplayId() != Display.DEFAULT_DISPLAY;
+      }
       int configUiModeType = configuration.uiMode & Configuration.UI_MODE_TYPE_MASK;
-      // 部分厂商投屏只改 Configuration，不切换 UiModeManager。
       if (configUiModeType == Configuration.UI_MODE_TYPE_CAR) carMode = true;
       if (configUiModeType == Configuration.UI_MODE_TYPE_DESK) deskMode = true;
       systemLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE;
@@ -2074,7 +1969,6 @@ public class UtilsModule extends ReactContextBaseJavaModule {
         for (Display display : displays) {
           if (display == null || display.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
           if (!display.isValid()) continue;
-          // 镜像投屏常创建不带 FLAG_PRESENTATION 的 virtual display。
           extraDisplay = true;
           boolean presentation = (display.getFlags() & Display.FLAG_PRESENTATION) != 0;
           boolean typeHit = false;
@@ -2088,7 +1982,6 @@ public class UtilsModule extends ReactContextBaseJavaModule {
                   || type == ((Number) wifiConst).intValue();
             }
           } catch (Throwable ignore) {
-            // 隐藏 API 不可用时退化为公开的 FLAG_PRESENTATION 判断。
             typeHit = false;
           }
           if (presentation || typeHit) externalDisplay = true;
@@ -2104,15 +1997,11 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     environment.putBoolean("deskMode", deskMode);
     environment.putBoolean("automotive", automotive);
     environment.putBoolean("externalDisplay", externalDisplay);
+    environment.putBoolean("onExternalDisplay", onExternalDisplay);
     environment.putBoolean("extraDisplay", extraDisplay);
     environment.putBoolean("systemLandscape", systemLandscape);
     environment.putBoolean("largeScreen", largeScreen);
-    environment.putInt("currentDisplayId", currentDisplayId);
-    environment.putBoolean("onExternalDisplay", onExternalDisplay);
     environment.putInt("displayCount", displayCount);
-    environment.putBoolean("usbConnected", usbConnected);
-    environment.putBoolean("usbPlugged", usbPlugged);
-    environment.putBoolean("usbPersisted", usbPersisted);
     environment.putInt("smallestScreenWidthDp", smallestScreenWidthDp);
     environment.putInt("widthDp", widthDp);
     environment.putInt("heightDp", heightDp);
@@ -2120,9 +2009,7 @@ public class UtilsModule extends ReactContextBaseJavaModule {
         + " car=" + carMode + " desk=" + deskMode + " automotive=" + automotive
         + " externalDisplay=" + externalDisplay + " extraDisplay=" + extraDisplay
         + " systemLandscape=" + systemLandscape + " largeScreen=" + largeScreen
-        + " currentDisplayId=" + currentDisplayId + " onExternalDisplay=" + onExternalDisplay
-        + " displayCount=" + displayCount + " usbConnected=" + usbConnected
-        + " usbPlugged=" + usbPlugged + " usbPersisted=" + usbPersisted
+        + " displayCount=" + displayCount
         + " swDp=" + smallestScreenWidthDp + " wDp=" + widthDp + " hDp=" + heightDp);
     promise.resolve(environment);
   }

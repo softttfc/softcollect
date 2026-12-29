@@ -27,7 +27,8 @@ import { state as userApiState } from '@/store/userApi'
 import BackgroundTimer from 'react-native-background-timer'
 import { fetchData } from './request'
 import { getUserApiList } from '@/utils/data'
-import { tipDialog, toast } from '@/utils/tools'
+import { pluginLog } from '@/utils/log'
+import { openUrl, tipDialog, toast } from '@/utils/tools'
 import settingState from '@/store/setting/state'
 import { extractQmcMeta } from '@/core/qmc'
 import { extractQsCencMeta, resolveQsCencUrl } from '@/core/qmc/qsCenc'
@@ -38,8 +39,8 @@ const getUpdateAlertSignature = (apiId: string, update: UpdateInfoParams) =>
 const requestId = () => `request__${Math.random().toString().substring(2)}`
 
 const showUpdateAlert = (apiId: string, { name, log: updateLog, updateUrl }: UpdateInfoParams) => {
-  // 2026-12-04: 老音源（安装时未记录 sourceUrl）会在脚本自己的更新提醒里给出 updateUrl。
-  // 趁这个机会把它记为 sourceUrl，重启后即可自动更新，无需用户手动填写。
+  // Plugins that were installed without a recorded source url expose their new
+  // version url here; store it so later single / startup updates can reuse it.
   if (updateUrl && !userApiState.list.find((api) => api.id === apiId)?.sourceUrl) {
     void updateUserApiSourceUrl(apiId, updateUrl).catch(() => {})
   }
@@ -59,7 +60,6 @@ const showUpdateAlert = (apiId: string, { name, log: updateLog, updateUrl }: Upd
     {
       text: global.i18n.t('user_api_btn_auto_update'),
       onPress: () => {
-        // 2026-12-04: 第三个按钮直接执行单点更新，复用已验证的音源更新链路。
         void (async () => {
           try {
             const api = userApiState.list.find((item) => item.id === apiId)
@@ -73,6 +73,7 @@ const showUpdateAlert = (apiId: string, { name, log: updateLog, updateUrl }: Upd
               toast(global.i18n.t('user_api_update_unchanged'))
             } else if (result.status === 'failed') {
               toast(`${global.i18n.t('user_api_update_failed')}: ${result.message ?? ''}`)
+              if (updateUrl) setTimeout(() => void openUrl(updateUrl), 300)
             } else {
               toast(global.i18n.t('user_api_update_no_url'))
             }
@@ -82,6 +83,7 @@ const showUpdateAlert = (apiId: string, { name, log: updateLog, updateUrl }: Upd
                 error instanceof Error ? error.message : String(error)
               }`
             )
+            if (updateUrl) setTimeout(() => void openUrl(updateUrl), 300)
           }
         })()
       },
@@ -336,16 +338,6 @@ export default async (setting: LX.AppSetting) => {
 
   const list = await getUserApiList()
   setUserApiList(list)
-  // 2026-12-03: 启动时对勾选了"自动更新"且记录了 sourceUrl 的音源做静默批量更新
-  // （参考 Q-music）。失败静默：单个音源更新失败不影响启动，也不弹窗打扰。
-  const autoIds = list.filter((api) => api.autoUpdate && api.sourceUrl).map((api) => api.id)
-  if (autoIds.length) {
-    void updateUserApisFromUrls(autoIds)
-      .then(({ summary }) => {
-        if (summary.updated > 0) log.info(`user_api auto update: ${summary.updated} updated`)
-      })
-      .catch(() => {})
-  }
   const configuredApiIds = new Set<string>([setting['common.apiSource']])
   if (setting['common.apiSourceMode'] === 'platform') {
     if (supportsMultiUserApi) {
@@ -357,5 +349,17 @@ export default async (setting: LX.AppSetting) => {
     }
   }
   const pluginsToLoad = list.filter((api) => configuredApiIds.has(api.id))
-  void Promise.allSettled(pluginsToLoad.map((api) => setUserApi(api.id, false)))
+  // Silent batch update for plugins that opted in and have a recorded source url.
+  // Runs after the initial load so replacing a script never races with startup.
+  // Failures stay silent so a single bad plugin never blocks startup.
+  const autoIds = list.filter((api) => api.autoUpdate && api.sourceUrl).map((api) => api.id)
+  void Promise.allSettled(pluginsToLoad.map((api) => setUserApi(api.id, false))).then(() => {
+    if (!autoIds.length) return
+    return updateUserApisFromUrls(autoIds)
+      .then(({ summary }) => {
+        if (summary.updated > 0)
+          pluginLog(`user_api auto update status: ${summary.updated} updated`)
+      })
+      .catch(() => {})
+  })
 }

@@ -1,36 +1,39 @@
-import { forwardRef, useImperativeHandle, useRef, useState, useCallback } from 'react'
-import { Text, TouchableOpacity, StyleSheet } from 'react-native'
-import Modal, { type ModalType } from '@/components/common/Modal'
-import { scaleSizeW, scaleSizeH } from '@/utils/pixelRatio'
+import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from 'react'
+import { Pressable, ScrollView, View } from 'react-native'
+
+import AnimatedSlideUpPanel, {
+  type AnimatedSlideUpPanelType,
+} from '@/components/common/AnimatedSlideUpPanel'
+import Text from '@/components/common/Text'
+import { SheetFrame, useSheetPalette } from '@/components/common/menu/sheetKit'
+import { useWindowSize } from '@/utils/hooks'
 import { QUALITY_RANK } from '@/core/music/utils'
-import playerState from '@/store/player/state'
-import playerAction from '@/store/player/action'
 import { setStatusText } from '@/core/player/playStatus'
-import { fetchActualQualities } from '@/utils/musicSdk/qs/musicDetail.js'
+import { useI18n } from '@/lang'
+import playerAction from '@/store/player/action'
+import playerState from '@/store/player/state'
 
 export interface QualitySelectPopupType {
   show: () => void
 }
 
-interface QualityItem {
-  quality: LX.Quality
+interface QualityMeta {
   label: string
   name: string
-  size: string
 }
 
-const QUALITY_LABELS: Record<LX.Quality, { prefix: string; name: string }> = {
-  master: { prefix: '臻品母带 ', name: 'Master' },
-  atmos_plus: { prefix: '臻品全景声 ', name: 'Atmos+' },
-  atmos: { prefix: '臻品全景声 ', name: 'Atmos' },
-  hires: { prefix: '臻品音质 ', name: 'Hi-Res' },
-  flac: { prefix: '无损音质 ', name: 'FLAC' },
-  '320k': { prefix: '高品音质 ', name: '320K' },
-  '192k': { prefix: '高品音质 ', name: '192K' },
-  '128k': { prefix: '普通音质 ', name: '128K' },
+const QUALITY_LABELS: Record<string, QualityMeta> = {
+  master: { label: '母带', name: 'Master' },
+  atmos_plus: { label: '臻品全景声', name: 'Atmos2.0' },
+  atmos: { label: '全景声', name: 'Atmos' },
+  hires: { label: '高解析度', name: 'Hi-Res' },
+  flac: { label: '无损', name: 'FLAC' },
+  '320k': { label: '高品质', name: '320K' },
+  '192k': { label: '高品质', name: '192K' },
+  '128k': { label: '标准', name: '128K' },
 }
 
-const QUALITY_COLORS: Record<LX.Quality, string> = {
+const QUALITY_COLORS: Record<string, string> = {
   master: '#d32f2f',
   atmos_plus: '#9c27b0',
   atmos: '#ff9800',
@@ -41,173 +44,125 @@ const QUALITY_COLORS: Record<LX.Quality, string> = {
   '128k': '#888888',
 }
 
-const formatSize = (size: number | string | null | undefined): string => {
-  if (!size) return ''
-  if (typeof size === 'string') return ` (${size})`
-  if (size >= 1024 * 1024 * 1024) {
-    return ` (${(size / (1024 * 1024 * 1024)).toFixed(1)}GB)`
+const labelOf = (quality: LX.Quality): QualityMeta =>
+  QUALITY_LABELS[quality] ?? { label: quality.toUpperCase(), name: quality.toUpperCase() }
+
+const sizeText = (size?: number | string | null) => {
+  if (size == null || size === '') return ''
+  if (typeof size === 'string') return size
+  if (!Number.isFinite(size)) return ''
+  const units = ['B', 'KB', 'MB', 'GB']
+  let value = size
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit++
   }
-  if (size >= 1024 * 1024) {
-    return ` (${(size / (1024 * 1024)).toFixed(0)}MB)`
-  }
-  if (size >= 1024) {
-    return ` (${(size / 1024).toFixed(0)}KB)`
-  }
-  return ''
+  return `${value >= 100 ? Math.round(value) : value.toFixed(1)}${units[unit]}`
 }
 
-export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
-  ({ compact = false }, ref) => {
-    const [visible, setVisible] = useState(false)
-    const [selectedQuality, setSelectedQuality] = useState<LX.Quality>(playerState.playQuality)
-    // 汽水的档位以网关实际拥有的为准（歌曲没有的档位不显示），异步查到后覆盖渲染
-    const [qsQualities, setQsQualities] = useState<Record<string, { size?: string }> | null>(null)
-    const modalRef = useRef<ModalType>(null)
+export default forwardRef<QualitySelectPopupType, { compact?: boolean }>((_props, ref) => {
+  const t = useI18n()
+  const { s, palette } = useSheetPalette()
+  const { height: windowHeight } = useWindowSize()
+  const [selectedQuality, setSelectedQuality] = useState<LX.Quality>(playerState.playQuality)
+  const panelRef = useRef<AnimatedSlideUpPanelType>(null)
 
-    useImperativeHandle(ref, () => ({
-      show() {
-        setSelectedQuality(playerState.playQuality)
-        const info = playerState.playMusicInfo.musicInfo
-        if (info?.source === 'qs') {
-          setQsQualities(null)
-          void fetchActualQualities(info as LX.Music.MusicInfoOnline).then((actual) => {
-            if (actual) setQsQualities(actual)
-          })
-        } else {
-          setQsQualities(null)
-        }
-        modalRef.current?.setVisible(true)
-      },
+  useImperativeHandle(ref, () => ({
+    show() {
+      setSelectedQuality(playerState.playQuality)
+      panelRef.current?.setVisible(true)
+    },
+  }))
+
+  const handleClose = useCallback(() => {
+    panelRef.current?.setVisible(false)
+  }, [])
+
+  const handleSelect = useCallback(async (quality: LX.Quality) => {
+    const musicInfo = playerState.playMusicInfo.musicInfo as LX.Music.MusicInfoOnline | null
+    if (!musicInfo) return
+
+    panelRef.current?.setVisible(false)
+    setSelectedQuality(quality)
+    playerAction.setPlayQuality(quality)
+
+    setStatusText(`尝试切换 ${quality.toUpperCase()}`)
+
+    const { setMusicUrl } = await import('@/core/player/player')
+    setMusicUrl(musicInfo, true)
+  }, [])
+
+  const musicInfo = playerState.playMusicInfo.musicInfo as LX.Music.MusicInfoOnline | null
+  const qualitys = musicInfo?.meta?._qualitys as
+    | Record<string, { size?: number | string | null }>
+    | undefined
+
+  const items = QUALITY_RANK
+    .filter((quality) => Boolean(qualitys?.[quality]))
+    .map((quality) => ({
+      quality,
+      ...labelOf(quality),
+      size: sizeText(qualitys?.[quality]?.size),
     }))
 
-    const handleSelect = useCallback(async (quality: LX.Quality) => {
-      const musicInfo = playerState.playMusicInfo.musicInfo
-      if (!musicInfo) return
+  const sheetHeight = Math.min(
+    Math.floor((windowHeight || 844) * 0.86),
+    items.length * s(48) + s(130)
+  )
 
-      console.log(`USER_SELECT_QUALITY event=begin`)
-      console.log(
-        `USER_SELECT_QUALITY event=context song=${musicInfo.name} singer=${musicInfo.singer}`
-      )
-      console.log(`USER_SELECT_QUALITY event=context source=${musicInfo.source}`)
-      console.log(
-        `[PLAYER][quality_user] available_qualities: ${Object.keys(musicInfo.meta._qualitys ?? {}).join(', ')}`
-      )
-      console.log(`USER_SELECT_QUALITY event=context_end`)
-
-      modalRef.current?.setVisible(false)
-      setSelectedQuality(quality)
-      playerAction.setPlayQuality(quality)
-
-      setStatusText(`尝试切换 ${quality.toUpperCase()}`)
-
-      const { setMusicUrl } = await import('@/core/player/player')
-      setMusicUrl(musicInfo, true)
-
-      console.log(`USER_SELECT_QUALITY event=end`)
-    }, [])
-
-    const musicInfo = playerState.playMusicInfo.musicInfo
-    const isQs = musicInfo?.source === 'qs'
-    // 汽水：优先用网关查到的实际档位（歌曲没有的档位不展示）；
-    // 查询中/失败时回退到 meta._qualitys，保证弹窗始终可用。
-    const qualitySource: Record<string, { size?: number | string | null }> | undefined =
-      isQs && qsQualities
-        ? qsQualities
-        : (musicInfo?.meta?._qualitys as Record<string, { size?: number | string | null }>) ??
-          undefined
-    const availableQualities: QualityItem[] = qualitySource
-      ? [...QUALITY_RANK]
-          .reverse()
-          .filter((q) => qualitySource[q])
-          .map((q) => {
-            const qInfo = qualitySource[q]
-            const labelInfo = QUALITY_LABELS[q] || { prefix: '', name: q.toUpperCase() }
-            return {
-              quality: q,
-              label: labelInfo.prefix,
-              name: labelInfo.name,
-              size: formatSize(qInfo?.size),
-            }
-          })
-      : []
-
-    const handleClose = useCallback(() => {
-      modalRef.current?.setVisible(false)
-    }, [])
-
-    return (
-      <Modal ref={modalRef} bgHide={false} statusBarPadding={false}>
-        <TouchableOpacity style={styles.overlay} activeOpacity={1} onPress={handleClose}>
-          <TouchableOpacity
-            activeOpacity={1}
-            onPress={() => {}}
-            style={[styles.container, compact && styles.containerCompact]}
+  return (
+    <AnimatedSlideUpPanel ref={panelRef} height={sheetHeight} inline>
+      <SheetFrame title={t('quality_popup_title')} onDragClose={handleClose} fill>
+        <ScrollView
+          style={{ flex: 1 }}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: s(14), paddingBottom: s(14) }}
+        >
+          <View
+            style={{
+              borderRadius: s(16),
+              backgroundColor: palette.card,
+              paddingVertical: s(4),
+              overflow: 'hidden',
+            }}
           >
-            {availableQualities.map((item, index) => (
-              <TouchableOpacity
-                key={item.quality}
-                style={[
-                  styles.qualityItem,
-                  selectedQuality === item.quality && styles.qualityItemSelected,
-                ]}
-                onPress={() => handleSelect(item.quality)}
-              >
-                <Text>
-                  <Text style={styles.qualityLabel}>{item.label}</Text>
+            {items.map((item) => {
+              const active = item.quality === selectedQuality
+              return (
+                <Pressable
+                  key={item.quality}
+                  onPress={() => {
+                    void handleSelect(item.quality)
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={{
+                    height: s(48),
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: s(12),
+                    paddingHorizontal: s(16),
+                  }}
+                >
                   <Text
-                    style={[
-                      styles.qualityName,
-                      { color: QUALITY_COLORS[item.quality] || '#ffffff' },
-                    ]}
+                    size={15}
+                    color={QUALITY_COLORS[item.quality] ?? palette.fg}
+                    numberOfLines={1}
+                    style={{ fontWeight: active ? '700' : '400' }}
                   >
                     {item.name}
                   </Text>
-                  <Text style={styles.qualityLabel}>{item.size}</Text>
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </TouchableOpacity>
-        </TouchableOpacity>
-      </Modal>
-    )
-  }
-)
-
-const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.4)',
-  },
-  container: {
-    width: '80%',
-    backgroundColor: 'rgba(255, 255, 255, 0.8)',
-    borderRadius: scaleSizeW(12),
-    padding: scaleSizeW(8),
-  },
-  containerCompact: {
-    width: '52%',
-  },
-  qualityItem: {
-    paddingVertical: scaleSizeH(14),
-    paddingHorizontal: scaleSizeW(20),
-    opacity: 1,
-  },
-  qualityItemSelected: {
-    opacity: 0.4,
-  },
-  qualityLabel: {
-    color: '#000000',
-    fontSize: scaleSizeW(16),
-    lineHeight: scaleSizeW(22),
-  },
-  qualityName: {
-    fontSize: scaleSizeW(16),
-    lineHeight: scaleSizeW(22),
-    fontWeight: 'bold',
-  },
-  qualityLabelSelected: {
-    color: '#666666',
-  },
+                  <Text size={12.5} color={palette.fg2} numberOfLines={1}>
+                    {item.size}
+                  </Text>
+                </Pressable>
+              )
+            })}
+          </View>
+        </ScrollView>
+      </SheetFrame>
+    </AnimatedSlideUpPanel>
+  )
 })

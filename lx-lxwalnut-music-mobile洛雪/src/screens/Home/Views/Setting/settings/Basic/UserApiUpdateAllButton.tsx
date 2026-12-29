@@ -10,7 +10,6 @@ interface Props {
   disabled?: boolean
 }
 
-/** "全部更新"按钮：显示在音源插件卡片列表上方。 */
 export default memo(({ label, onPress, disabled = false }: Props) => {
   const theme = useTheme()
   return (

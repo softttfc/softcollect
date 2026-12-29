@@ -1,25 +1,19 @@
-import { memo, useMemo, useRef } from 'react'
+import { memo, useMemo, useState } from 'react'
+import { ScrollView, View } from 'react-native'
 
-import { TouchableOpacity, View } from 'react-native'
-
-import Text from '@/components/common/Text'
-import MultiSelect, {
-  type MultiSelectOption,
-  type MultiSelectType,
-} from '../../components/MultiSelect'
 import { ONLINE_PLATFORMS, PLATFORM_MODULES } from '@/core/onlineVisibility'
 import { updateSetting } from '@/core/common'
+import { useI18n, type Message } from '@/lang'
 import { useSettingValue } from '@/store/setting/hook'
-import { useI18n } from '@/lang'
-import type { Message } from '@/lang'
-import { useWindowSize } from '@/utils/hooks'
-import { createStyle } from '@/utils/tools'
-import { getPageScaleSoft } from '@/utils/pixelRatio'
+import Section from '../../components/Section'
+import AkSeg from '../../prts/AkSeg'
+import { useAk } from '../../prts/useAk'
+import DrillCell from './DrillCell'
 
 const PLATFORM_LABEL: Record<LX.OnlinePlatformId, keyof Message> = {
   kw: 'source_kw',
   kg: 'source_kg',
-  tx: 'source_tx',
+  tx: 'source_real_tx',
   wy: 'source_wy',
   mg: 'source_mg',
   qs: 'source_qs',
@@ -33,109 +27,78 @@ const MODULE_LABEL: Record<LX.OnlineModuleKey, keyof Message> = {
   search: 'setting_online_module_search',
 }
 
-const PlatformRow = memo(
-  ({
-    source,
-    options,
-    summary,
-    onToggle,
-  }: {
-    source: LX.OnlinePlatformId
-    options: MultiSelectOption[]
-    summary: string
-    onToggle: (module: string) => void
-  }) => {
-    const t = useI18n()
-    const { width } = useWindowSize()
-    const k = getPageScaleSoft(width)
-    const s = (v: number) => Math.round(v * k)
-    const selectRef = useRef<MultiSelectType>(null)
-
-    return (
-      <TouchableOpacity
-        activeOpacity={0.7}
-        accessibilityRole="button"
-        accessibilityLabel={`${t(PLATFORM_LABEL[source])} 显示设置`}
-        onPress={() => selectRef.current?.show()}
-        style={[styles.row, { minHeight: s(44), paddingHorizontal: s(16), paddingVertical: s(8) }]}
-      >
-        <Text style={styles.label}>{t(PLATFORM_LABEL[source])}</Text>
-        {}
-        <View pointerEvents="none">
-          <MultiSelect
-            ref={selectRef}
-            options={options}
-            summary={summary}
-            onToggle={onToggle}
-            minWidth={150}
-          />
-        </View>
-      </TouchableOpacity>
-    )
-  }
-)
-
-PlatformRow.displayName = 'PlatformRow'
-
 export default memo(() => {
   const t = useI18n()
+  const { s } = useAk()
   const visibility = useSettingValue('online.platformVisibility')
-
-  const isVisible = (source: LX.OnlinePlatformId, module: LX.OnlineModuleKey) =>
-    visibility?.[source]?.[module] !== false
-
-  const toggleCell = (source: LX.OnlinePlatformId, module: LX.OnlineModuleKey) => {
-    const next: LX.OnlinePlatformVisibility = {
-      ...visibility,
-      [source]: { ...(visibility?.[source] ?? {}), [module]: !isVisible(source, module) },
-    }
-    updateSetting({ 'online.platformVisibility': next })
-  }
+  const [activeSource, setActiveSource] = useState<LX.OnlinePlatformId | null>(null)
 
   const rows = useMemo(
     () =>
       ONLINE_PLATFORMS.map((source) => {
-        const options = PLATFORM_MODULES[source].map(
-          (module): MultiSelectOption => ({
-            id: module,
-            label: t(MODULE_LABEL[module]),
-            checked: visibility?.[source]?.[module] !== false,
-          })
-        )
-        const checked = options.filter((option) => option.checked)
-        const summary =
-          checked.length === 0
-            ? t('setting_online_modules_none')
-            : checked.length === options.length
-              ? t('setting_online_modules_all')
-              : checked.map((option) => option.label).join('、')
-        return { source, options, summary }
+        const options = PLATFORM_MODULES[source].map((module) => ({
+          id: module,
+          label: t(MODULE_LABEL[module]),
+          checked: visibility?.[source]?.[module] !== false,
+        }))
+        return { source, options, checkedCount: options.filter((o) => o.checked).length }
       }),
     [visibility, t]
   )
 
-  return (
-    <View>
-      {rows.map(({ source, options, summary }) => (
-        <PlatformRow
-          key={source}
-          source={source}
-          options={options}
-          summary={summary}
-          onToggle={(module) => toggleCell(source, module as LX.OnlineModuleKey)}
-        />
-      ))}
-    </View>
-  )
-})
+  const toggle = (source: LX.OnlinePlatformId, module: string) => {
+    const key = module as LX.OnlineModuleKey
+    const next: LX.OnlinePlatformVisibility = {
+      ...visibility,
+      [source]: { ...(visibility?.[source] ?? {}), [key]: visibility?.[source]?.[key] === false },
+    }
+    updateSetting({ 'online.platformVisibility': next })
+  }
 
-const styles = createStyle({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  label: {
-    flexShrink: 1,
-  },
+  const tabOptions = useMemo(
+    () => rows.map((row) => ({ id: row.source, label: t(PLATFORM_LABEL[row.source]) })),
+    [rows, t]
+  )
+  const activeRow = rows.find((row) => row.source === activeSource) ?? rows[0]
+
+  return (
+    <Section
+      title={t('setting_online_platform_visibility')}
+      index="04"
+      count={7}
+      sectionId="setting_basic_platforms"
+    >
+      <View style={{ paddingTop: s(8), paddingBottom: s(4) }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ flexGrow: 1 }}
+        >
+          <View style={{ paddingHorizontal: s(12) }}>
+            <AkSeg
+              size="sm"
+              options={tabOptions}
+              activeId={activeRow?.source}
+              onSelect={(id) => setActiveSource(id as LX.OnlinePlatformId)}
+              plain
+              fontSize={13.5}
+            />
+          </View>
+        </ScrollView>
+      </View>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+        {activeRow?.options.map((opt, i) => (
+          <DrillCell
+            key={opt.id}
+            label={opt.label}
+            value={opt.checked}
+            odd={i % 2 === 0}
+            onChange={() => {
+              toggle(activeRow.source, opt.id)
+            }}
+          />
+        ))}
+      </View>
+    </Section>
+  )
 })

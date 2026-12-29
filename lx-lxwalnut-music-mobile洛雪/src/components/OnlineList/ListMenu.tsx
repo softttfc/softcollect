@@ -3,7 +3,9 @@ import { useI18n } from '@/lang'
 import Menu, { type MenuType, type Position } from '@/components/common/Menu'
 import { hasDislike } from '@/core/dislikeList'
 import { useSettingValue } from '@/store/setting/hook.ts'
-import { showPlaybackIdentity } from '@/utils/music'
+import TrackDossierPanel, {
+  type TrackDossierPanelType,
+} from '@/screens/PlayDetail/components/TrackDossierPanel'
 
 export interface SelectInfo {
   musicInfo: LX.Music.MusicInfoOnline
@@ -17,6 +19,7 @@ export interface ListMenuProps {
   onPlay: (selectInfo: SelectInfo) => void
   onPlayLater: (selectInfo: SelectInfo) => void
   onAdd: (selectInfo: SelectInfo) => void
+  onMove?: (selectInfo: SelectInfo) => void
   onDownload: (selectInfo: SelectInfo) => void
   onCopyName: (selectInfo: SelectInfo) => void
   onLike: (selectInfo: SelectInfo) => void
@@ -44,6 +47,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
   const t = useI18n()
   const [visible, setVisible] = useState(false)
   const menuRef = useRef<MenuType>(null)
+  const dossierRef = useRef<TrackDossierPanelType>(null)
   const [selectInfo, setSelectInfo] = useState<SelectInfo>(initSelectInfo as SelectInfo)
   const [isDislikeMusic, setDislikeMusic] = useState(false)
 
@@ -52,10 +56,8 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
     addTo: useSettingValue('menu.addTo'),
     share: useSettingValue('menu.share'),
     playMV: useSettingValue('menu.playMV'),
-    songDetail: useSettingValue('menu.songDetail'),
     dislike: useSettingValue('menu.dislike'),
   }
-  const showPlaybackIdentitySetting = useSettingValue('debug.showPlaybackIdentity')
 
   useImperativeHandle(ref, () => ({
     show(newSelectInfo, position) {
@@ -84,6 +86,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
     if (menuSetting.playLater) menu.push({ action: 'playLater', label: t('play_later') })
     menu.push({ action: 'download', label: t('download') })
     menu.push({ action: 'add', label: t('add_to') })
+    if (props.onMove) menu.push({ action: 'move', label: t('move_to') })
     if (props.onChangePosition) menu.push({ action: 'changePosition', label: t('change_position') })
     if (props.onToggleSource) menu.push({ action: 'toggleSource', label: t('toggle_source') })
     if (menuSetting.share) menu.push({ action: 'copyName', label: t('copy_name') })
@@ -121,17 +124,12 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
     }
 
     const remainingMenu = []
-    if (menuSetting.songDetail)
-      remainingMenu.push({ action: 'musicSourceDetail', label: t('music_source_detail') })
+    remainingMenu.push({ action: 'trackDossier', label: t('track_detail') })
     if (menuSetting.dislike)
       remainingMenu.push({ action: 'dislike', label: t('dislike'), disabled: isDislikeMusic })
     remainingMenu.push({ action: 'clearCache', label: t('clear_music_cache') })
 
     remainingMenu.push({ action: 'remove', label: t('delete') })
-
-    if (showPlaybackIdentitySetting && selectInfo.musicInfo) {
-      remainingMenu.push({ action: 'playbackIdentity', label: '播放标识' })
-    }
 
     return [...menu, ...wyMenuItems, ...remainingMenu]
   }, [
@@ -140,9 +138,9 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
     selectInfo,
     menuSetting,
     props.isCreator,
+    props.onMove,
     props.onChangePosition,
     props.onToggleSource,
-    showPlaybackIdentitySetting,
   ])
   const handleMenuPress = ({ action }: (typeof menus)[number]) => {
     switch (action) {
@@ -160,6 +158,9 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
         break
       case 'add':
         props.onAdd(selectInfo)
+        break
+      case 'move':
+        props.onMove?.(selectInfo)
         break
       case 'changePosition':
         props.onChangePosition?.(selectInfo)
@@ -182,8 +183,8 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
       case 'musicSourceDetail':
         props.onMusicSourceDetail(selectInfo)
         break
-      case 'playbackIdentity':
-        showPlaybackIdentity(selectInfo.musicInfo)
+      case 'trackDossier':
+        dossierRef.current?.show(selectInfo.musicInfo, selectInfo.index)
         break
       case 'dislike':
         props.onDislikeMusic(selectInfo)
@@ -203,12 +204,15 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
   }
 
   return (
-    <Menu
-      ref={menuRef}
-      menus={menus}
-      onPress={handleMenuPress}
-      presentation="sheet"
-      musicInfo={selectInfo.musicInfo}
-    />
+    <>
+      <Menu
+        ref={menuRef}
+        menus={menus}
+        onPress={handleMenuPress}
+        presentation="sheet"
+        musicInfo={selectInfo.musicInfo}
+      />
+      <TrackDossierPanel ref={dossierRef} />
+    </>
   )
 })

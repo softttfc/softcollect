@@ -1,12 +1,11 @@
 import { View } from 'react-native'
+import Animated from 'react-native-reanimated'
 import { usePlayerMusicInfo } from '@/store/player/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
 import { createStyle, formatMusicName } from '@/utils/tools'
-// 2026-12-03: 切歌时标题轻微上移淡入（参考 Q-music useTrackChangeAnimation）。
 import { useTrackChangeAnimation } from '@/components/player/useTrackChangeAnimation'
-import { Animated } from 'react-native'
 
 export default () => {
   const musicInfo = usePlayerMusicInfo()

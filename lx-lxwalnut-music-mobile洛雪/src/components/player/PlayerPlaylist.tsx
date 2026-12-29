@@ -12,6 +12,7 @@ import AnimatedSlideUpPanel, {
   type AnimatedSlideUpPanelType,
 } from '@/components/common/AnimatedSlideUpPanel'
 import { useI18n } from '@/lang'
+import PanelHandle from '@/components/common/PanelHandle'
 import PanelSheetBackground from '@/components/common/PanelSheetBackground'
 import {
   Dimensions,
@@ -39,7 +40,6 @@ import { useSettingValue } from '@/store/setting/hook'
 import { defaultHeaders } from '@/components/common/Image'
 import listState from '@/store/list/state'
 import { addPlayLater } from '@/core/player/playLater'
-import { Icon } from '@/components/common/Icon.tsx'
 import { useWindowSize } from '@/utils/hooks'
 
 import OnlineListItem from '@/components/OnlineList/ListItem'
@@ -54,7 +54,16 @@ import {
   isRecommendStreamExhausted,
   loadMoreRecommendStream,
 } from '@/core/recommendStream'
-import { handleShowMusicSourceDetail } from '@/components/OnlineList/listAction'
+import {
+  handleDislikeMusic,
+  handleKgLikeMusic,
+  handleLikeMusic,
+  handleShowAlbumDetail,
+  handleShowArtistDetail,
+  handleShowMusicSourceDetail,
+  handleTxLikeMusic,
+} from '@/components/OnlineList/listAction'
+import commonState from '@/store/common/state'
 import { handleShare } from '@/screens/Home/Views/Mylist/MusicList/listAction'
 import settingState from '@/store/setting/state'
 
@@ -348,6 +357,45 @@ export default forwardRef<PlayerPlaylistType, { customTitle?: string }>((props, 
     void openMvFromMusicInfo(info.musicInfo)
   }
 
+  const getComponentId = () =>
+    commonState.componentIds[commonState.componentIds.length - 1]?.id ?? ''
+
+  const onArtistDetail = (info: SelectInfo) => {
+    panelRef.current?.setVisible(false)
+    requestAnimationFrame(() => {
+      void handleShowArtistDetail(getComponentId(), info.musicInfo)
+    })
+  }
+
+  const onAlbumDetail = (info: SelectInfo) => {
+    panelRef.current?.setVisible(false)
+    requestAnimationFrame(() => {
+      handleShowAlbumDetail(getComponentId(), info.musicInfo)
+    })
+  }
+
+  const onSimilarSongs = (info: SelectInfo) => {
+    panelRef.current?.setVisible(false)
+    requestAnimationFrame(() => {
+      similarSongsModalRef.current?.show(info.musicInfo)
+    })
+  }
+
+  const onDislikeMusic = (info: SelectInfo) => {
+    void handleDislikeMusic(info.musicInfo, playerInfo.playerListId ?? undefined)
+  }
+
+  const onLike = (info: SelectInfo) => {
+    const { musicInfo } = info
+    if (musicInfo.source === 'wy') {
+      void handleLikeMusic(musicInfo)
+    } else if (musicInfo.source === 'tx') {
+      void handleTxLikeMusic(musicInfo)
+    } else if (musicInfo.source === 'kg') {
+      void handleKgLikeMusic(musicInfo)
+    }
+  }
+
   const handlePanelHide = () => {
     setIsVisible(false)
   }
@@ -355,13 +403,7 @@ export default forwardRef<PlayerPlaylistType, { customTitle?: string }>((props, 
   return (
     <>
       {}
-      <AnimatedSlideUpPanel
-        ref={panelRef}
-        onHide={handlePanelHide}
-        height={panelHeight}
-        inline
-        showBackdrop={false}
-      >
+      <AnimatedSlideUpPanel ref={panelRef} onHide={handlePanelHide} height={panelHeight} inline>
         <View
           style={{
             ...styles.panelContent,
@@ -370,21 +412,25 @@ export default forwardRef<PlayerPlaylistType, { customTitle?: string }>((props, 
         >
           {}
           <PanelSheetBackground />
-          <View style={{ ...styles.header, borderBottomColor: theme['c-border-background'] }}>
-            <View style={styles.headerTitleContainer}>
-              <Text style={styles.panelTitle}>{customTitle || t('list_name_temp')}</Text>
-              {activeIndex > -1 && (
-                <Text style={styles.countText} size={12} color={theme['c-font-label']}>
-                  {activeIndex + 1} / {totalCount}
-                </Text>
-              )}
-            </View>
-            <TouchableOpacity
-              onPress={() => panelRef.current?.setVisible(false)}
-              style={styles.closeButton}
-            >
-              <Icon name="close" size={14} color={theme['c-font-label']} />
-            </TouchableOpacity>
+          <PanelHandle onDragClose={() => panelRef.current?.setVisible(false)} />
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: Math.round(8 * pageScale),
+              paddingHorizontal: Math.round(16 * pageScale),
+              paddingTop: Math.round(6 * pageScale),
+              paddingBottom: Math.round(10 * pageScale),
+            }}
+          >
+            <Text size={15} color={theme['c-font']} numberOfLines={1} style={{ fontWeight: '600' }}>
+              {customTitle || t('list_name_temp')}
+            </Text>
+            {activeIndex > -1 ? (
+              <Text size={10} color={theme['c-font-label']} numberOfLines={1}>
+                {`${activeIndex + 1} / ${totalCount}`}
+              </Text>
+            ) : null}
           </View>
           <FlatList
             key={`player-playlist-${columnCount}`}
@@ -466,7 +512,12 @@ export default forwardRef<PlayerPlaylistType, { customTitle?: string }>((props, 
         onPlayLater={onPlayLater}
         onAdd={onAdd}
         onDownload={onDownload}
-        onCopyName={handleShare}
+        onCopyName={(info) => handleShare(info.musicInfo)}
+        onLike={onLike}
+        onArtistDetail={onArtistDetail}
+        onAlbumDetail={onAlbumDetail}
+        onSimilarSongs={onSimilarSongs}
+        onDislikeMusic={onDislikeMusic}
         onMusicSourceDetail={onMusicSourceDetail}
         onPlayMv={onPlayMv}
         onRemove={onRemove}
@@ -490,28 +541,6 @@ const styles = createStyle({
     overflow: 'hidden',
 
     paddingBottom: 16,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  headerTitleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingLeft: 15,
-  },
-  panelTitle: {
-    paddingVertical: 15,
-    // paddingLeft: 15,
-    fontSize: 14,
-  },
-  countText: {
-    marginLeft: 8,
-    paddingBottom: 1,
-  },
-  closeButton: {
-    padding: 15,
   },
   list: {
     flex: 1,

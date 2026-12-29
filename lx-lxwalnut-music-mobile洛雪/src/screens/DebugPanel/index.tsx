@@ -1,3 +1,4 @@
+import { localizeZhTw } from '@/lang/zhTw'
 import { memo, useState, useEffect, useCallback } from 'react'
 import { ScrollView, View } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -25,13 +26,14 @@ import { useSettingValue } from '@/store/setting/hook'
 import { recheckAllQualities } from '@/screens/Home/Views/LocalMusic/store'
 import wyApi from '@/utils/musicSdk/wy/user'
 import { renewCurrentQQAccount } from '@/core/platformAccount'
-import { getPlayStatsList, flushPlayStats } from '@/core/player/playStatsStore'
+import { getPlayStatsRange, flushPlayStats } from '@/core/player/playStatsStore'
 import { COMPONENT_IDS } from '@/config/constant'
 import announcementActions from '@/store/announcement/action'
 import { loadAboutConfigOverride, saveAboutConfigOverride } from '@/core/aboutConfig'
 import { recheckAnnouncement } from '@/core/announcement'
 import { checkUpdate } from '@/core/version'
 import { getRealAndroidApi, getFakeAndroidApi, setFakeAndroidApi } from '@/utils/androidVersion'
+import { simulateWebDAVConflicts, clearSimulatedWebDAVConflicts } from '@/core/sync/webdavSync'
 
 const STORAGE_KEY = 'debug_panel_log_filters'
 const STORAGE_KEY_VERSION = 'debug_custom_version'
@@ -120,7 +122,6 @@ const DebugPanel = memo(({ componentId }: { componentId: string }) => {
   const debugLyricOverlay = useSettingValue('player.debugLyricOverlay') as boolean
   const isEnableSoundSetting = useSettingValue('player.isEnableSoundSetting') as boolean
   const showRelaySetting = useSettingValue('debug.showRelaySetting') as boolean
-  const showPlaybackIdentity = useSettingValue('debug.showPlaybackIdentity') as boolean
   const showLiquidGlass = useSettingValue('debug.showLiquidGlass') === true
   const showCkRefresh = useSettingValue('debug.showCkRefresh') as boolean
   const debugCacheMode = (useSettingValue('player.debugCacheMode') ?? 'none') as DebugCacheMode
@@ -333,7 +334,11 @@ const DebugPanel = memo(({ componentId }: { componentId: string }) => {
   }, [qualityRecheckState])
 
   const handleDumpStats = useCallback(async () => {
-    const list = getPlayStatsList()
+    const list = await getPlayStatsRange().catch(error => {
+      toast(String(error))
+      return null
+    })
+    if (!list) return
     const byMode: Record<string, number> = {}
     const bySource: Record<string, number> = {}
     for (const i of list) {
@@ -389,7 +394,7 @@ const DebugPanel = memo(({ componentId }: { componentId: string }) => {
                 <InputRowItem
                   value={customAnnouncementId}
                   label="公告 ID 覆盖"
-                  placeholder="输入公告 ID"
+                  placeholder={localizeZhTw('输入公告 ID')}
                   onChanged={handleSaveAnnouncementId}
                 />
                 <View style={btnRowStyle}>
@@ -403,7 +408,7 @@ const DebugPanel = memo(({ componentId }: { componentId: string }) => {
                 <InputRowItem
                   value={fakeApi}
                   label="API Level 模拟"
-                  placeholder="留空恢复真实值"
+                  placeholder={localizeZhTw('留空恢复真实值')}
                   keyboardType="number-pad"
                   onChanged={handleSaveFakeApi}
                 />
@@ -418,7 +423,7 @@ const DebugPanel = memo(({ componentId }: { componentId: string }) => {
                 <InputRowItem
                   value={aboutGroupId}
                   label="交流群 QQ 号"
-                  placeholder="留空表示不显示"
+                  placeholder={localizeZhTw('留空表示不显示')}
                   keyboardType="number-pad"
                   onChanged={handleSaveAboutGroupId}
                 />
@@ -471,12 +476,6 @@ const DebugPanel = memo(({ componentId }: { componentId: string }) => {
                   onChange={(value) => updateSetting({ 'debug.showRelaySetting': value })}
                 />
                 <SwitchItem
-                  label="歌曲标识"
-                  desc="在歌曲更多菜单中提供各平台原生歌曲 ID 的查看与复制入口"
-                  value={showPlaybackIdentity !== false}
-                  onChange={(value) => updateSetting({ 'debug.showPlaybackIdentity': value })}
-                />
-                <SwitchItem
                   label="均衡器"
                   desc="在播放设置中显示均衡器与音效配置入口"
                   value={!!isEnableSoundSetting}
@@ -517,6 +516,29 @@ const DebugPanel = memo(({ componentId }: { componentId: string }) => {
                     ) : null}
                   </>
                 ) : null}
+              </Section>
+
+              <Section title="WebDAV 冲突测试" sectionId="debug_webdav_conflict">
+                <View style={btnRowStyle}>
+                  <Button
+                    onPress={() => {
+                      simulateWebDAVConflicts()
+                      toast('已注入模拟冲突，请到 数据管理 > WebDAV 同步 查看')
+                    }}
+                  >
+                    注入极端冲突
+                  </Button>
+                </View>
+                <View style={btnRowStyle}>
+                  <Button
+                    onPress={() => {
+                      clearSimulatedWebDAVConflicts()
+                      toast('已清除模拟冲突')
+                    }}
+                  >
+                    清除模拟冲突
+                  </Button>
+                </View>
               </Section>
 
               {showLiquidGlass ? (

@@ -1,6 +1,9 @@
 import { useState, useRef, useEffect } from 'react'
-import { View } from 'react-native'
+import { Pressable, View } from 'react-native'
 import Input, { type InputType } from '@/components/common/Input'
+import Text from '@/components/common/Text'
+import { useAk } from '@/screens/Home/Views/Setting/prts/useAk'
+import { useSheetPalette } from '@/components/common/menu/sheetKit'
 import { confirmDialog, createStyle, toast } from '@/utils/tools'
 import { useI18n } from '@/lang'
 import { createUserList } from '@/core/list'
@@ -12,11 +15,15 @@ export default ({
   isEdit,
   onHide,
   playlistType,
+  inline = false,
 }: {
   isEdit: boolean
   onHide: () => void
   playlistType: 'local' | 'wy' | 'tx' | 'kg'
+  inline?: boolean
 }) => {
+  const { ak, s } = useAk()
+  const { palette } = useSheetPalette()
   const [text, setText] = useState('')
   const inputRef = useRef<InputType>(null)
   const t = useI18n()
@@ -67,7 +74,76 @@ export default ({
       ])
     }
   }
-  return isEdit ? (
+  if (!isEdit) return null
+  if (inline) {
+    return (
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          height: s(56),
+          paddingLeft: s(16),
+          paddingRight: s(10),
+          borderRadius: s(14),
+          backgroundColor: palette.card,
+          gap: s(8),
+        }}
+      >
+        <Input
+          placeholder={t('list_create_input_placeholder')}
+          value={text}
+          onChangeText={setText}
+          ref={inputRef}
+          onSubmitEditing={handleSubmitEditing}
+          style={{
+            flexGrow: 1,
+            flexShrink: 1,
+            height: s(32),
+            fontSize: s(14),
+            color: palette.fg,
+          }}
+        />
+        <Pressable
+          onPress={handleSubmitEditing}
+          accessibilityRole="button"
+          accessibilityLabel="OK"
+          style={{
+            height: s(32),
+            paddingHorizontal: s(14),
+            borderRadius: s(16),
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: palette.accent,
+          }}
+        >
+          <Text size={13} style={{ fontWeight: '700', color: palette.accentFg }}>
+            确定
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => {
+            setText('')
+            onHide()
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="CANCEL"
+          style={{
+            height: s(32),
+            paddingHorizontal: s(12),
+            borderRadius: s(16),
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: palette.chip,
+          }}
+        >
+          <Text size={13} style={{ color: palette.fg2 }}>
+            取消
+          </Text>
+        </Pressable>
+      </View>
+    )
+  }
+  return (
     <View style={styles.imputContainer}>
       <Input
         placeholder={t('list_create_input_placeholder')}
@@ -79,7 +155,7 @@ export default ({
         style={styles.input}
       />
     </View>
-  ) : null
+  )
 }
 
 const styles = createStyle({

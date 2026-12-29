@@ -221,6 +221,8 @@ export default memo(() => {
 
   useEffect(() => {
     refreshThemes()
+    global.state_event.on('themeUpdated', refreshThemes)
+    return () => { global.state_event.off('themeUpdated', refreshThemes) }
   }, [refreshThemes])
 
   useEffect(() => {
@@ -417,7 +419,7 @@ const styles = createStyle({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 10,
-    marginTop: 5,
+    marginTop: 0,
   },
   item: {
     alignItems: 'center',

@@ -5,24 +5,27 @@ import {
   useMemo,
   forwardRef,
   useImperativeHandle,
-  memo,
   type Ref,
 } from 'react'
 import { StyleSheet, View } from 'react-native'
-import { BlurView } from '@react-native-community/blur'
 import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated'
-import { useTheme } from '@/store/theme/hook'
+import BlurBackdropView from '@/components/BlurBackdropView'
+import { useSurface, useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { parseColor, toCssRgba } from '@/utils/color'
 import List, { type ItemT, type ListProps, type ListType } from './List'
 
 export interface SearchTipListProps<T> extends ListProps<T> {
   onPressBg?: () => void
+  onHidden?: () => void
+  inset?: number
+  itemHeight?: number
+  maxVisible?: number
 }
 export interface SearchTipListType<T> {
   setList: (list: T[]) => void
@@ -30,31 +33,58 @@ export interface SearchTipListType<T> {
 }
 
 const noop = () => {}
+const BLUR_AMOUNT = 10
+const PANEL_PADDING = 4
+const PANEL_RADIUS = 20
+const DEFAULT_ITEM_HEIGHT = 44
+const DEFAULT_MAX_VISIBLE = 8
 
 const Component = <T extends ItemT<T>>(
-  { onPressBg = noop, ...props }: SearchTipListProps<T>,
+  {
+    onPressBg = noop,
+    onHidden,
+    inset = 0,
+    itemHeight = DEFAULT_ITEM_HEIGHT,
+    maxVisible = DEFAULT_MAX_VISIBLE,
+    ...props
+  }: SearchTipListProps<T>,
   ref: Ref<SearchTipListType<T>>
 ) => {
+  const surface = useSurface()
+  const theme = useTheme()
+  const opacitySetting = useSettingValue('theme.searchTipOpacity')
   const translateY = useSharedValue(0)
   const scaleY = useSharedValue(0)
   const [visible, setVisible] = useState(false)
   const [animatePlayed, setAnimatPlayed] = useState(true)
+  const [panelHeight, setPanelHeight] = useState(0)
   const listRef = useRef<ListType<T>>(null)
   const prevListRef = useRef<T[]>([])
   const heightRef = useRef(0)
+  const explicitHeightRef = useRef(0)
 
   useImperativeHandle(ref, () => ({
     setList(list) {
+      if (list.length) {
+        const nextHeight =
+          explicitHeightRef.current ||
+          Math.min(list.length, maxVisible) * itemHeight + PANEL_PADDING * 2
+        if (nextHeight !== heightRef.current) {
+          heightRef.current = nextHeight
+          setPanelHeight(nextHeight)
+        }
+      }
       if (prevListRef.current.length) {
         if (!list.length) handleHide()
       } else if (list.length) handleShow()
+      else if (!list.length) onHidden?.()
       prevListRef.current = list
       requestAnimationFrame(() => {
         listRef.current?.setList(list)
       })
     },
     setHeight(height) {
-      heightRef.current = height
+      explicitHeightRef.current = height
     },
   }))
 
@@ -65,7 +95,8 @@ const Component = <T extends ItemT<T>>(
   const finishHide = useCallback(() => {
     setVisible(false)
     setAnimatPlayed(true)
-  }, [])
+    onHidden?.()
+  }, [onHidden])
 
   const handleShow = useCallback(() => {
     if (!heightRef.current) return
@@ -93,23 +124,35 @@ const Component = <T extends ItemT<T>>(
     transform: [{ translateY: translateY.value }, { scaleY: scaleY.value }],
   }))
 
+  const tintAlpha = Math.min(1, Math.max(0, (opacitySetting ?? 70) / 100))
+  const tint = toCssRgba(parseColor(theme['c-popup-background'] as string), tintAlpha)
+
   const component = useMemo(
     () => (
       <Animated.View style={[styles.anima, animStyle]}>
-        <View style={styles.glassContainer}>
-          {/* 2026-12-03: frosted-glass dropdown. The blur layer (Dimezis BlurView v2
-              samples the window content directly, RenderEffect on API 31+) blurs the
-              search page behind the popup; a tint layer built from the popup theme
-              color at the configured opacity keeps text readable. opacity=100 skips
-              the blur entirely and falls back to the original solid popup background. */}
-          <FrostedSurface>
-            <List ref={listRef} {...props} />
-          </FrostedSurface>
+        <View
+          style={[
+            styles.panel,
+            {
+              height: panelHeight,
+              marginHorizontal: inset,
+              borderColor: surface.border,
+            },
+          ]}
+        >
+          {tintAlpha < 1 && (
+            <BlurBackdropView style={StyleSheet.absoluteFill} blurRadius={BLUR_AMOUNT} />
+          )}
+          <View
+            style={[StyleSheet.absoluteFill, { backgroundColor: tint }]}
+            pointerEvents="none"
+          />
+          <List ref={listRef} {...props} />
         </View>
         <View style={styles.blank} onTouchStart={onPressBg}></View>
       </Animated.View>
     ),
-    [animStyle, onPressBg, props]
+    [animStyle, inset, onPressBg, panelHeight, props, surface.border, tint, tintAlpha]
   )
 
   return !visible && animatePlayed ? null : component
@@ -118,35 +161,6 @@ const Component = <T extends ItemT<T>>(
 export default forwardRef(Component) as <T>(
   p: SearchTipListProps<T> & { ref?: Ref<SearchTipListType<T>> }
 ) => JSX.Element | null
-
-const BLUR_AMOUNT = 10
-
-/**
- * Blur + theme-tinted overlay behind the suggestion list. Renders children on top of
- * the frosted surface; when the configured tint opacity is 100% the blur layer is
- * skipped and the surface is fully opaque.
- */
-const FrostedSurface = memo(({ children }: { children: React.ReactNode }) => {
-  const theme = useTheme()
-  const opacitySetting = useSettingValue('theme.searchTipOpacity')
-  const tintAlpha = Math.min(1, Math.max(0, (opacitySetting ?? 50) / 100))
-  const solid = tintAlpha >= 1
-  const tint = toCssRgba(parseColor(theme['c-popup-background'] as string), tintAlpha)
-  return (
-    <View style={[styles.container, styles.glassClip]}>
-      {!solid && (
-        <BlurView
-          style={StyleSheet.absoluteFill}
-          blurType={theme.isDark ? 'dark' : 'light'}
-          blurAmount={BLUR_AMOUNT}
-          overlayColor="transparent"
-        />
-      )}
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: tint }]} pointerEvents="none" />
-      {children}
-    </View>
-  )
-})
 
 const styles = StyleSheet.create({
   anima: {
@@ -157,15 +171,12 @@ const styles = StyleSheet.create({
     width: '100%',
     zIndex: 10,
   },
-  glassContainer: {
+  panel: {
     flex: 0,
-    maxHeight: '80%',
-  },
-  container: {
-    flex: 0,
-  },
-  glassClip: {
+    borderRadius: PANEL_RADIUS,
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
+    paddingVertical: PANEL_PADDING,
   },
   blank: {
     flex: 1,

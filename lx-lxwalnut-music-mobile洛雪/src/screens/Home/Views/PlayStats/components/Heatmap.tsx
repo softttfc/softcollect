@@ -1,147 +1,175 @@
 import { memo } from 'react'
-import { TouchableOpacity, View } from 'react-native'
-import Text from '@/components/common/Text'
-import { useTheme } from '@/store/theme/hook'
-import { createStyle } from '@/utils/tools'
-import type { HeatmapDay } from '@/utils/playStatsAggregation'
+import { Pressable, View } from 'react-native'
 
-const LEVEL_OPACITY = [0, 0.25, 0.45, 0.7, 1]
+import Text from '@/components/common/Text'
+import { useI18n } from '@/lang'
+import type { HeatmapDay } from '@/utils/playStatsAggregation'
+import { hexAlpha } from './format'
+import { HEAT_ALPHA, WEEK_LABELS, useStatsTokens } from './tokens'
 
 interface CellProps {
   day: HeatmapDay | null
   size: number
-  onPress?: (day: HeatmapDay) => void
-  selected?: boolean
   showLabel?: boolean
+  selected?: boolean
+  today?: boolean
+  onPress?: (day: HeatmapDay) => void
 }
 
-export const HeatCell = memo(({ day, size, onPress, selected, showLabel }: CellProps) => {
-  const theme = useTheme()
-  if (!day) return <View style={{ width: size, height: size, margin: 2 }} />
+export const HeatCell = memo(({ day, size, showLabel, selected, today, onPress }: CellProps) => {
+  const { s, c } = useStatsTokens()
 
-  const active = day.level > 0
-  const base = {
-    width: size,
-    height: size,
-    margin: 2,
-    borderRadius: Math.max(3, Math.round(size * 0.22)),
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    backgroundColor: active ? theme['c-primary'] : theme['c-border-background'],
-    opacity: active ? LEVEL_OPACITY[day.level] : day.future ? 0.3 : 1,
-    borderWidth: selected ? 1.5 : 0,
-    borderColor: selected ? theme['c-primary-font-active'] : 'transparent',
-  }
+  if (!day) return <View style={{ width: s(size), height: s(size) }} />
 
-  const content = showLabel ? (
-    <Text
-      size={11}
-      color={active ? theme['c-primary-font-active'] : theme['c-font-label']}
-      style={styles.cellLabel}
+  const level = day.level
+  const background = day.future
+    ? c.idle
+    : level > 0
+      ? hexAlpha(c.accent, HEAT_ALPHA[level])
+      : c.idle
+
+  const cell = (
+    <View
+      style={{
+        width: s(size),
+        height: s(size),
+        borderRadius: s(size >= 30 ? 7 : Math.max(3, Math.round(size * 0.22))),
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: background,
+        opacity: day.future ? 0.3 : 1,
+        borderWidth: selected ? s(1.5) : 0,
+        borderColor: selected ? c.ring : 'transparent',
+      }}
     >
-      {new Date(day.ts).getDate()}
-    </Text>
-  ) : null
+      {showLabel ? (
+        <Text size={11.5} color={level > 0 && !day.future ? c.fg : c.fg3}>
+          {new Date(day.ts).getDate()}
+        </Text>
+      ) : null}
+      {today ? (
+        <View
+          style={{
+            position: 'absolute',
+            bottom: s(4),
+            width: s(3),
+            height: s(3),
+            borderRadius: s(2),
+            backgroundColor: c.fg2,
+          }}
+        />
+      ) : null}
+    </View>
+  )
 
-  if (!onPress) return <View style={base}>{content}</View>
+  if (!onPress) return cell
   return (
-    <TouchableOpacity
-      activeOpacity={0.6}
-      style={base}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${day.dateKey} ${day.count}`}
       onPress={() => {
         onPress(day)
       }}
     >
-      {content}
-    </TouchableOpacity>
+      {cell}
+    </Pressable>
+  )
+})
+
+export const HeatLegend = memo(({ lessText, moreText }: { lessText?: string; moreText?: string }) => {
+  const { s, c } = useStatsTokens()
+  const t = useI18n()
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        marginTop: s(10),
+        gap: s(3),
+      }}
+    >
+      <Text size={11.5} color={c.fg3} style={{ marginRight: s(2) }}>
+        {lessText ?? t('play_stats_heatmap_less')}
+      </Text>
+      {[0, 1, 2, 3, 4].map((level) => (
+        <View
+          key={level}
+          style={{
+            width: s(11),
+            height: s(11),
+            marginHorizontal: s(1),
+            borderRadius: s(3),
+            backgroundColor: level > 0 ? hexAlpha(c.accent, HEAT_ALPHA[level]) : c.idle,
+          }}
+        />
+      ))}
+      <Text size={11.5} color={c.fg3} style={{ marginLeft: s(2) }}>
+        {moreText ?? t('play_stats_heatmap_more')}
+      </Text>
+    </View>
   )
 })
 
 interface HeatmapProps {
   weeks: HeatmapDay[][]
   cellSize?: number
-  lessText: string
-  moreText: string
-  weekLabels: string[]
+  gap?: number
+  weekLabels?: string[]
+  lessText?: string
+  moreText?: string
+  selectedTs?: number | null
+  todayStart?: number
   onPressDay?: (day: HeatmapDay) => void
 }
 
-export default memo(
-  ({ weeks, cellSize = 16, lessText, moreText, weekLabels, onPressDay }: HeatmapProps) => {
-    const theme = useTheme()
+const Heatmap = memo(
+  ({
+    weeks,
+    cellSize = 32,
+    gap = 6,
+    weekLabels = WEEK_LABELS,
+    lessText,
+    moreText,
+    selectedTs,
+    todayStart,
+    onPressDay,
+  }: HeatmapProps) => {
+    const { s, c } = useStatsTokens()
+
     return (
-      <View style={styles.container}>
-        <View style={styles.gridRow}>
-          <View style={styles.weekLabelCol}>
+      <View style={{ marginTop: s(14) }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'center', gap: s(7) }}>
+          <View style={{ gap: s(gap) }}>
             {weekLabels.map((label, index) => (
-              <View key={index} style={{ height: cellSize + 4, justifyContent: 'center' }}>
-                {index % 2 === 0 ? (
-                  <Text size={10} color={theme['c-font-label']}>
-                    {label}
-                  </Text>
-                ) : null}
+              <View key={label} style={{ height: s(cellSize), justifyContent: 'center' }}>
+                <Text size={10.5} color={c.fg3} numberOfLines={1}>
+                  {index % 2 === 0 ? label : ''}
+                </Text>
               </View>
             ))}
           </View>
-          <View style={styles.weeksRow}>
-            {weeks.map((week, wi) => (
-              <View key={wi}>
+          <View style={{ flexDirection: 'row', gap: s(gap) }}>
+            {weeks.map((week, weekIndex) => (
+              <View key={weekIndex} style={{ gap: s(gap) }}>
                 {week.map((day) => (
-                  <HeatCell key={day.ts} day={day} size={cellSize} onPress={onPressDay} />
+                  <HeatCell
+                    key={day.ts}
+                    day={day}
+                    size={cellSize}
+                    selected={selectedTs === day.ts}
+                    today={todayStart === day.ts}
+                    onPress={onPressDay}
+                  />
                 ))}
               </View>
             ))}
           </View>
         </View>
-        <View style={styles.legend}>
-          <Text size={11} color={theme['c-font-label']}>
-            {lessText}
-          </Text>
-          {[0, 1, 2, 3, 4].map((level) => (
-            <View
-              key={level}
-              style={{
-                width: 11,
-                height: 11,
-                marginHorizontal: 2,
-                borderRadius: 3,
-                backgroundColor: level > 0 ? theme['c-primary'] : theme['c-border-background'],
-                opacity: level > 0 ? LEVEL_OPACITY[level] : 1,
-              }}
-            />
-          ))}
-          <Text size={11} color={theme['c-font-label']}>
-            {moreText}
-          </Text>
-        </View>
+        <HeatLegend lessText={lessText} moreText={moreText} />
       </View>
     )
   }
 )
 
-const styles = createStyle({
-  container: {
-    marginTop: 10,
-  },
-  gridRow: {
-    flexDirection: 'row',
-  },
-  weekLabelCol: {
-    marginRight: 4,
-    paddingTop: 0,
-  },
-  weeksRow: {
-    flexDirection: 'row',
-    flex: 1,
-    justifyContent: 'space-between',
-  },
-  legend: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    marginTop: 8,
-  },
-  cellLabel: {
-    lineHeight: 13,
-  },
-})
+export default Heatmap

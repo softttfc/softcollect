@@ -14,16 +14,20 @@ public class UtilsEvent {
   final String SCREEN_SIZE_CHANGED = "screen-size-changed";
   final String XIAOAI_SEEK_LOG = "xiaoai-seek-log";
   final String BOTTOM_INSET_CHANGED = "bottom-inset-changed";
-  // 投屏/车机显示环境发生变化时通知 JS 重新判定车机模式。
   final String DISPLAY_ENVIRONMENT_CHANGED = "display-environment-changed";
 
   private final ReactApplicationContext reactContext;
   UtilsEvent(ReactApplicationContext reactContext) { this.reactContext = reactContext; }
 
   public void sendEvent(String eventName, @Nullable WritableMap params) {
-    reactContext
-      .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class)
-      .emit(eventName, params);
+    if (reactContext == null || !reactContext.hasActiveReactInstance()) return;
+    try {
+      reactContext
+        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class)
+        .emit(eventName, params);
+    } catch (Exception e) {
+      Log.w("UtilsEvent", "drop event " + eventName, e);
+    }
   }
 
   public void sendBottomInset(int px) {
@@ -32,7 +36,7 @@ public class UtilsEvent {
     sendEvent(BOTTOM_INSET_CHANGED, params);
   }
 
-  /** 通知 JS 显示环境（UiMode / 外屏 / 投屏）可能变化，携带触发原因便于日志排查。 */
+  /** Notifies JS that the display environment (UiMode / external display / cast) may have changed. */
   public void sendDisplayEnvironmentChanged(String reason) {
     WritableMap params = Arguments.createMap();
     params.putString("reason", reason == null ? "unknown" : reason);

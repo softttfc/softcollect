@@ -1,51 +1,53 @@
 import { memo } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { View } from 'react-native'
+
 import Image from '@/components/common/Image'
 import Text from '@/components/common/Text'
-import { useSurface, useTheme } from '@/store/theme/hook'
 import { usePlayerMusicInfo } from '@/store/player/hook'
-import { useWindowSize } from '@/utils/hooks'
-import { getPageScaleSoft } from '@/utils/pixelRatio'
-import { adjustColorOpacity } from '../cardColor'
+import { useI18n } from '@/lang'
+import { useSheetPalette } from '@/components/common/menu/sheetKit'
 
 const SongInfoCard = memo(() => {
-  const theme = useTheme()
-
-  const surface = useSurface()
+  const { s, palette } = useSheetPalette()
+  const t = useI18n()
   const musicInfo = usePlayerMusicInfo()
-  const { width: windowWidth } = useWindowSize()
-  const scale = getPageScaleSoft(windowWidth)
-  const s = (value: number) => Math.round(value * scale)
 
-  const subtitle = [musicInfo.singer, musicInfo.album].filter(Boolean).join(' · ')
+  const album = musicInfo.album
 
   return (
     <View
-      style={[
-        styles.card,
-        {
-          borderRadius: s(12),
-          padding: s(12),
-          backgroundColor: surface.surface,
-        },
-      ]}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: s(12),
+        marginHorizontal: s(14),
+        marginBottom: s(10),
+        padding: s(10),
+        borderRadius: s(16),
+        backgroundColor: palette.card,
+      }}
     >
       <Image
         url={musicInfo.pic ?? undefined}
-        style={{ width: s(48), height: s(48), borderRadius: s(8) }}
+        style={{
+          width: s(62),
+          height: s(62),
+          borderRadius: s(10),
+          backgroundColor: palette.chip,
+        }}
       />
-      <View style={{ flex: 1, marginLeft: s(12) }}>
-        <Text numberOfLines={1} style={{ fontSize: s(15), fontWeight: '600' }}>
-          {musicInfo.name || '未在播放'}
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+        <Text size={16} color={palette.fg} numberOfLines={1} style={{ fontWeight: '600' }}>
+          {musicInfo.name || t('play_detail_nothing_playing')}
         </Text>
-        {subtitle ? (
-          <Text
-            numberOfLines={1}
-            size={12}
-            color={theme['c-font-label']}
-            style={{ marginTop: s(5), fontSize: s(12) }}
-          >
-            {subtitle}
+        {musicInfo.singer ? (
+          <Text size={13} color={palette.fg2} numberOfLines={1} style={{ marginTop: s(2) }}>
+            {musicInfo.singer}
+          </Text>
+        ) : null}
+        {album ? (
+          <Text size={12} color={palette.fg2} numberOfLines={1} style={{ marginTop: s(1) }}>
+            {album}
           </Text>
         ) : null}
       </View>
@@ -54,12 +56,5 @@ const SongInfoCard = memo(() => {
 })
 
 SongInfoCard.displayName = 'SongInfoCard'
-
-const styles = StyleSheet.create({
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-})
 
 export default SongInfoCard

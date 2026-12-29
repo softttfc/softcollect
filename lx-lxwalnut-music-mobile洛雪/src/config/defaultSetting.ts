@@ -1,9 +1,9 @@
 import { SIDEBAR_NAV_IDS } from './constant'
 import { createDefaultPlayDetailProfiles } from '@/core/playDetailProfile'
-import { cloneOriginalTune } from '@/core/bgTune'
+import { BG_TUNE_REV, cloneOriginalTune } from '@/core/bgTune'
 
 const defaultSetting: LX.AppSetting = {
-  version: '2.15',
+  version: '2.16',
   'version.autoCheckUpdate': true,
   'common.isAutoTheme': false,
   'common.isDarkTheme': false,
@@ -34,6 +34,7 @@ const defaultSetting: LX.AppSetting = {
   'common.tx_cookie': '',
   'common.tx_cookie_source': '',
   'common.kg_cookie': '',
+  'common.xiaomusic_did': '',
   'common.xiaomusic_last_url': '',
   'common.xiaomusic_last_time': 0,
   'common.xiaomi_cookie': '',
@@ -47,12 +48,10 @@ const defaultSetting: LX.AppSetting = {
   'common.xiaomi_volume': -1,
   'common.xiaomusic_card_bg_opacity': 45,
   'common.xiaomi_default_source': 'wy',
-  'common.alwaysKeepStatusbarHeight': true,
   'common.lockLandscape': false,
-  'common.autoLandscapeOnCar': true,
+  'common.autoLandscapeOnCar': false,
   'common.hideNavigationBar': false,
   'common.hideStatusBar': false,
-  // 沉浸式全屏：开启=内容铺到系统栏下（当前默认）；关闭=系统自动避让，内容排在导航栏上方
   'common.immersiveFullscreen': true,
   'common.isEnableLog': false,
   'common.isEnableAccountLog': false,
@@ -61,9 +60,7 @@ const defaultSetting: LX.AppSetting = {
   'common.isEnableSyncLog': false,
   'common.isEnableXiaoaiLog': false,
   'common.isEnablePluginLog': false,
-  'common.isEnableCarLog': false,
   'debug.showRelaySetting': false,
-  'debug.showPlaybackIdentity': false,
   'debug.showCkRefresh': false,
   'debug.showLiquidGlass': false,
 
@@ -85,6 +82,8 @@ const defaultSetting: LX.AppSetting = {
   'common.navOrder': [...SIDEBAR_NAV_IDS],
   'common.homeFeedSource': 'wy',
   'common.myPageSource': 'local',
+  'common.customAppIconPath': '',
+  'common.customAppIconTransform': '',
 
   'common.lastOnlinePlaylistNavId': 'nav_my_playlist',
   'common.lastDriveNavId': 'nav_onedrive',
@@ -114,6 +113,20 @@ const defaultSetting: LX.AppSetting = {
 
   'player.startupAutoPlay': false,
   'player.startupPushPlayDetailScreen': false,
+  'localRec.strength': 1,
+  'localRec.dailyN': 100,
+  'localRec.radioN': 50,
+  'localRec.preferFav': true,
+  'localRec.favorites': [],
+  'localRec.dislikes': [],
+  'localRec.artistWeights': {},
+  'localRec.dailyCache': null,
+  'localRec.statsOpen': false,
+  'localRec.statsRange': 'all',
+  'localRec.pageLayout': {
+    order: ['lyric', 'dailyRadio', 'quick', 'stats', 'prefs', 'grid'],
+    sizes: {},
+  },
   'player.togglePlayMethod': 'listLoop',
   'player.playQuality': 'flac',
   'player.playQualityMode': 'global',
@@ -158,6 +171,7 @@ const defaultSetting: LX.AppSetting = {
   'player.mainProcessTimeout': '8',
   'player.failureStrategy': ['lowerQuality', 'togglePlatform', 'playNext', 'toggleSource'],
   'player.enableCacheValidation': false,
+  'player.debugLyricOverlay': false,
   'player.debugCacheMode': 'none',
   'player.debugInjectFakeUrl': false,
   'player.isEnableSoundSetting': false,
@@ -187,6 +201,7 @@ const defaultSetting: LX.AppSetting = {
   'playDetail.bgDynamic': true,
   'playDetail.bgMaskStyle': 'original',
   'playDetail.bgTune': cloneOriginalTune(),
+  'playDetail.bgTuneRev': BG_TUNE_REV,
   'playDetail.profiles': createDefaultPlayDetailProfiles(),
 
   'desktopLyric.enable': false,
@@ -209,9 +224,9 @@ const defaultSetting: LX.AppSetting = {
   'search.isShowHistorySearch': true,
 
   'online.platformVisibility': {},
-  'list.isClickPlaylistAdd': true,
-  'list.isClickLeaderboardAdd': true,
-  'list.isClickSearchAdd': true,
+  'list.isClickPlaylistAdd': false,
+  'list.isClickLeaderboardAdd': false,
+  'list.isClickSearchAdd': false,
   'list.isShowSource': true,
   'list.isShowAlbumName': false,
   'list.isSaveScrollLocation': true,
@@ -256,16 +271,19 @@ const defaultSetting: LX.AppSetting = {
 
   'sync.enable': false,
   'sync.webdav.autoSync': false,
-  'sync.webdav.autoSyncFrequency': 'daily',
+  'sync.webdav.autoSyncFrequency': 'realtime',
   'sync.webdav.lastAutoSyncDay': '',
   'sync.webdav.lastAutoSyncWeek': '',
   'sync.webdav.syncLists': true,
   'sync.webdav.syncPlayStats': false,
-  'sync.webdav.syncDownloadTasks': false,
   'sync.webdav.syncSettings': false,
+  'sync.webdav.syncUserApis': false,
   'sync.webdav.syncThemes': false,
   'sync.webdav.syncImages': false,
   'sync.webdav.syncCookies': false,
+  'sync.webdav.cookieIntents': {},
+  'sync.webdav.ignoredSettings': [],
+  'sync.webdav.ignoredSettingRevisions': {},
   'sync.webdav.url': '',
   'sync.webdav.username': '',
   'sync.webdav.password': '',
@@ -288,7 +306,7 @@ const defaultSetting: LX.AppSetting = {
   'theme.picOpacity': 60,
   'theme.bottomPlayerBgOpacity': 95,
   'theme.bottomPlayerBgRadius': 16,
-  'theme.searchTipOpacity': 50,
+  'theme.searchTipOpacity': 70,
 }
 
 if (new Date().getMonth() < 2) {

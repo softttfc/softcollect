@@ -2,8 +2,6 @@ import { httpFetch } from '../../request'
 import { weapi } from './utils/crypto'
 import { formatSingerName } from '../utils'
 
-// Search suggestions for NetEase Cloud. Ported from Q-music (android) 0.4.43;
-// uses the same weapi crypto module already present in this repo.
 export default {
   requestObj: null,
   cancelTipSearch() {

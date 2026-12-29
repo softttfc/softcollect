@@ -1,26 +1,27 @@
-import { View } from 'react-native'
 import { useSettingValue } from '@/store/setting/hook'
 import { updateSetting } from '@/core/common'
 import { useI18n } from '@/lang'
-import CheckBox from '@/components/common/CheckBox'
-import styles from './style'
+import Card from '../components/Card'
+import { AkSwitch } from '@/screens/Home/Views/Setting/prts'
 
 export default () => {
   const t = useI18n()
+  const label = t('play_detail_setting_cover_spin')
   const isCoverSpin = useSettingValue('playDetail.isCoverSpin')
-  const setCoverSpin = (isSpin: boolean) => {
-    updateSetting({ 'playDetail.isCoverSpin': isSpin })
-  }
 
   return (
-    <View style={styles.container}>
-      <View style={styles.content}>
-        <CheckBox
-          check={isCoverSpin}
-          label={t('play_detail_setting_cover_spin')}
-          onChange={setCoverSpin}
+    <Card
+      full
+      label={label}
+      active={isCoverSpin}
+      right={
+        <AkSwitch
+          value={isCoverSpin}
+          onChange={(value) => {
+            updateSetting({ 'playDetail.isCoverSpin': value })
+          }}
         />
-      </View>
-    </View>
+      }
+    />
   )
 }

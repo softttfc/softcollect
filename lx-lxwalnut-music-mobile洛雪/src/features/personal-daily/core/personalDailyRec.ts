@@ -1,4 +1,15 @@
-import { deps, normalizeRecSong, type RecMusicInfo, type RecPlayStatsItem } from './deps'
+import {
+  capturePersonalDailyScope,
+  deps,
+  getEnabledPersonalDailyPlatforms,
+  PERSONAL_DAILY_SEARCH_CONCURRENCY,
+  PERSONAL_DAILY_SEARCH_TIMEOUT_MS,
+  persistPersonalDailyResult,
+  subscribePersonalDailyInvalidation,
+  type PersonalDailyScope,
+  type RecMusicInfo,
+  type RecPlayStatsItem,
+} from './deps'
 
 /**
  * 个性化每日推荐引擎（平台无关）
@@ -75,8 +86,6 @@ const FRESH_WEIGHT = 0.1
 const HISTORY_KEEP = 120
 // 低于 2 分钟的歌曲（片段 / 短视频 BGM / 纯前奏）不进入推荐
 const MIN_DURATION_SEC = 120
-// 一份歌单里英文名歌曲的上限：0 = 不推荐英文歌。
-const MAX_ENGLISH_SONGS = 0
 // 新歌保底：从「口味契合的新歌」里，每张歌单先预留最多 25 首。
 // 新歌 = 不在收藏歌单、也不在高频收听池；只挑曲风与画像匹配的，宁可不足也不随机塞歌。
 // 这是保底下限而非上限：预留后补齐阶段对所有候选开放，契合口味的新歌可继续入选，总数不封顶。
@@ -114,8 +123,14 @@ const normalize = (s: string): string =>
 const cleanTitle = (name: string): string => {
   let t = String(name || '').toLowerCase()
   t = t.replace(/[\(（]?\s*(feat\.?|ft\.?|featuring)\b.*$/i, '')
-  t = t.replace(/[\(（][^)）]*(live|现场|演唱会|acoustic|伴奏|inst\.?|remix|dj|版|cover|翻唱)[^)）]*[)）]/gi, '')
-  t = t.replace(/[-—_－\s]+(live|现场版?|演唱会版?|acoustic|伴奏|inst\.?|remix|dj版?|cover|翻唱版?)([\s-]|$)/gi, ' ')
+  t = t.replace(
+    /[\(（][^)）]*(live|现场|演唱会|acoustic|伴奏|inst\.?|remix|dj|版|cover|翻唱)[^)）]*[)）]/gi,
+    ''
+  )
+  t = t.replace(
+    /[-—_－\s]+(live|现场版?|演唱会版?|acoustic|伴奏|inst\.?|remix|dj版?|cover|翻唱版?)([\s-]|$)/gi,
+    ' '
+  )
   t = t.replace(/[\(（][^)）]*[)）]/g, '')
   return normalize(t)
 }
@@ -152,30 +167,69 @@ const isDurationOk = (info: RecMusicInfo): boolean => {
   return sec <= 0 || sec >= MIN_DURATION_SEC
 }
 
-// 英文歌判定：歌名不含中日韩文字且至少含一个英文字母。
-const hasCJK = (s: string): boolean => /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/.test(s)
-const isEnglishTitle = (info: RecMusicInfo): boolean => {
-  const name = String(info.name || '')
-  return !hasCJK(name) && /[A-Za-z]/.test(name)
-}
-
 const artistKey = (name: string): string => normalize(name)
 
 const splitArtists = (singer: string): string[] =>
   String(singer || '')
-    .split(/[,，、/&与和 feat\.? ft\.?]/i)
+    .split(/[,，、/&与和]|\s+(?:feat|ft)\.?\s+/i)
     .map((s) => s.trim())
     .filter((s) => s.length > 0)
 
 // 曲风词表：只用于在「常听歌曲的歌名/歌手/专辑/别名」里识别明确风格词。
 // 刻意保持精简——曲风只作为弱辅助线索，并非完整分类器。
 const STYLE_WORDS = [
-  '流行', '摇滚', '民谣', '电子', '嘻哈', '说唱', '爵士', '古典', '抒情', '古风',
-  '国风', '轻音乐', '纯音乐', '民乐', '蓝调', '布鲁斯', '朋克', '金属', '雷鬼',
-  '乡村', '拉丁', '动漫', '游戏', '影视', '流行摇滚', 'indie', 'pop', 'rock',
-  'jazz', 'hiphop', 'electronic', 'folk', 'classical', 'ballad',
-  '粤语', '国语', '英语', '日语', '韩语', '二次元', '网络', 'remix', '钢琴',
-  '吉他', '治愈', '伤感', '励志', '怀旧', '经典', '交响', '合唱', 'r&b',
+  '流行',
+  '摇滚',
+  '民谣',
+  '电子',
+  '嘻哈',
+  '说唱',
+  '爵士',
+  '古典',
+  '抒情',
+  '古风',
+  '国风',
+  '轻音乐',
+  '纯音乐',
+  '民乐',
+  '蓝调',
+  '布鲁斯',
+  '朋克',
+  '金属',
+  '雷鬼',
+  '乡村',
+  '拉丁',
+  '动漫',
+  '游戏',
+  '影视',
+  '流行摇滚',
+  'indie',
+  'pop',
+  'rock',
+  'jazz',
+  'hiphop',
+  'electronic',
+  'folk',
+  'classical',
+  'ballad',
+  '粤语',
+  '国语',
+  '英语',
+  '日语',
+  '韩语',
+  '二次元',
+  '网络',
+  'remix',
+  '钢琴',
+  '吉他',
+  '治愈',
+  '伤感',
+  '励志',
+  '怀旧',
+  '经典',
+  '交响',
+  '合唱',
+  'r&b',
 ]
 
 interface ArtistScore {
@@ -185,31 +239,18 @@ interface ArtistScore {
 
 /** 从最近 30 天收听统计 + 本地「我的收藏」歌单构建画像（无统计时回退到播放历史）。 */
 const buildProfile = async (end: number): Promise<TasteProfile> => {
+  const start = daysBefore(end, 30)
   let stats: RecPlayStatsItem[] = []
   try {
-    await deps.loadPlayStats()
-    stats = deps.getPlayStatsList()
-  } catch {
-    try {
-      stats = await deps.getPlayStats()
-    } catch {
-      stats = []
-    }
-  }
-  if (!stats.length) {
-    try {
+    stats = await deps.getPlayStats(start, end)
+    if (!stats.length && !(await deps.hasPlayStats())) {
       const history = await deps.getPlayHistory()
-      stats = history.map((h) => ({
-        ...h,
-        musicId: '',
-        fingerprint: '',
-      }))
-    } catch {
-      stats = []
+      stats = history.map(h => ({ ...h, musicId: '', fingerprint: '' }))
     }
+  } catch {
+    // An unreadable history is not the same as an empty history.
   }
 
-  const start = daysBefore(end, 30)
   const artists = new Map<string, ArtistScore>()
   const styles = new Map<string, number>()
   // 歌曲级聚合：同一首歌在 30 天内的播放次数与最高完成度，作为「高频收听」种子来源。
@@ -275,7 +316,13 @@ const buildProfile = async (end: number): Promise<TasteProfile> => {
 
   // 构建种子歌曲池：收藏歌权重最高；高频/高完成度收听歌按「次数 × 完成度」打分。
   const seedSongs: SeedSong[] = []
-  const addSeed = (info: RecMusicInfo, weight: number, plays: number, bestComplete: number, isLove: boolean) => {
+  const addSeed = (
+    info: RecMusicInfo,
+    weight: number,
+    plays: number,
+    bestComplete: number,
+    isLove: boolean
+  ) => {
     const key = infoKey(info)
     if (!key || !info.name) return
     const prev = seedSongs.find((s) => s.key === key)
@@ -333,14 +380,6 @@ const loadRecentKeys = async (): Promise<Set<string>> => {
   }
 }
 
-const saveRecentKeys = async (keys: string[]): Promise<void> => {
-  try {
-    await deps.saveData(HISTORY_KEY, keys.slice(-HISTORY_KEEP))
-  } catch {
-    // 非关键步骤
-  }
-}
-
 interface Candidate {
   key: string
   info: RecMusicInfo
@@ -359,7 +398,7 @@ interface Candidate {
 interface SearchTask {
   keyword: string
   kind: 'artist' | 'style' | 'song'
-  promise: Promise<RecMusicInfo[]>
+  source: (typeof SEARCH_PLATFORMS)[number]
 }
 
 /** 按批次轮转候选池，让每次「换一批」覆盖不同条目。 */
@@ -381,7 +420,9 @@ const rotate = <T>(pool: T[], batch: number, size: number): T[] => {
 const pullCandidates = async (
   profile: TasteProfile,
   recent: Set<string>,
-  batch: number
+  batch: number,
+  scope: PersonalDailyScope,
+  isCurrent: () => boolean
 ): Promise<Candidate[]> => {
   // 歌手熟悉度查找表：artistKey -> 归一化前的累计分，稍后 log 归一化到 0~1。
   const artistScore = new Map<string, number>()
@@ -398,7 +439,9 @@ const pullCandidates = async (
   // 种子歌曲查找表：命中即视为高相似（收藏 > 高频收听，用 weight 区分）。
   // 完整种子集合（含被 MAX_SEED_SONGS 截断的部分），用于精确判定新歌。
   // 兼容旧缓存 profile 缺少 allSeedKeys 的情况，至少回退到截断后的种子歌。
-  const seedKeySet = new Set<string>(profile.allSeedKeys?.length ? profile.allSeedKeys : profile.seedSongs.map((s) => s.key))
+  const seedKeySet = new Set<string>(
+    profile.allSeedKeys?.length ? profile.allSeedKeys : profile.seedSongs.map((s) => s.key)
+  )
   const seedSongMap = new Map<string, SeedSong>()
   const seedSongTitle = new Map<string, SeedSong>()
   let maxSeedWeight = 1
@@ -412,33 +455,43 @@ const pullCandidates = async (
   const batchStyles = rotate(profile.styleWords, batch, STYLE_SEARCH_PER_BATCH)
   const batchSongs = rotate(profile.seedSongs, batch, SONG_SEARCH_PER_BATCH)
 
+  const platforms = getEnabledPersonalDailyPlatforms(SEARCH_PLATFORMS)
+  if (!isCurrent()) return []
   const tasks: SearchTask[] = []
-  for (const source of SEARCH_PLATFORMS) {
-    for (const artist of batchArtists) {
-      tasks.push({
-        keyword: artist.name,
-        kind: 'artist',
-        promise: deps.search(source, artist.name, 1, SEARCH_LIMIT).catch(() => []),
-      })
-    }
-    for (const style of batchStyles) {
-      tasks.push({
-        keyword: style,
-        kind: 'style',
-        promise: deps.search(source, style, 1, SEARCH_LIMIT).catch(() => []),
-      })
-    }
-    // 以歌搜歌：用种子歌曲的歌名 + 主歌手搜索，找同曲版本 / 相近曲目。
-    for (const song of batchSongs) {
-      if (!song.info.name) continue
-      tasks.push({
-        keyword: song.info.name,
-        kind: 'song',
-        promise: deps.search(source, song.info.name, 1, SEARCH_LIMIT).catch(() => []),
-      })
+  const seen = new Set<string>()
+  const add = (keyword: string, kind: SearchTask['kind']) => {
+    const key = normalize(keyword)
+    if (!platforms.length || !key || seen.has(key)) return
+    seen.add(key)
+    tasks.push({ keyword, kind, source: platforms[(tasks.length + batch - 1) % platforms.length] })
+  }
+  for (const artist of batchArtists) add(artist.name, 'artist')
+  for (const style of batchStyles) add(style, 'style')
+  for (const song of batchSongs) add(song.info.name, 'song')
+
+  const deadline = Date.now() + PERSONAL_DAILY_SEARCH_TIMEOUT_MS
+  let hadResponse = false
+  const context = {
+    deadline,
+    scope,
+    isCurrent,
+    onResponse: () => {
+      hadResponse = true
+    },
+  }
+  const lists: RecMusicInfo[][] = tasks.map(() => [])
+  let next = 0
+  const worker = async () => {
+    while (next < tasks.length && isCurrent() && Date.now() < deadline) {
+      const index = next++
+      const { source, keyword } = tasks[index]
+      lists[index] = await deps.search(source, keyword, 1, SEARCH_LIMIT, context).catch(() => [])
     }
   }
-  const lists = await Promise.all(tasks.map((t) => t.promise))
+  await Promise.all(
+    Array.from({ length: Math.min(tasks.length, PERSONAL_DAILY_SEARCH_CONCURRENCY) }, worker)
+  )
+  if (!isCurrent() || (tasks.length && !hadResponse)) return []
 
   const rows = new Map<string, Candidate>()
   let order = 0
@@ -477,7 +530,9 @@ const pullCandidates = async (
           : 0
 
       // 种子相似度：命中收藏/高频收听歌曲本身或其同曲版本，按 weight 归一化。
-      const seed = seedSongMap.get(key) || seedSongTitle.get(`${cleanTitle(info.name)}__${normalize(info.singer)}`)
+      const seed =
+        seedSongMap.get(key) ||
+        seedSongTitle.get(`${cleanTitle(info.name)}__${normalize(info.singer)}`)
       let seedSim = seed ? 0.5 + 0.5 * (seed.weight / maxSeedWeight) : 0
       // 歌名搜索返回的歌，若与查询词同曲/同词，额外加成。
       if (kind === 'song' && title && (title === queryWord || title.includes(queryWord))) {
@@ -490,9 +545,10 @@ const pullCandidates = async (
       const styleHit = styleWords.reduce((n, w) => n + (haystack.includes(w) ? 1 : 0), 0)
       let match = Math.min(1, styleHit / 2)
       // 曲风搜索返回的歌曲本身就与曲风相关。
-      if (isStyleSearch) match = Math.max(match, queryWord && haystack.includes(queryWord) ? 1 : 0.6)
+      if (isStyleSearch)
+        match = Math.max(match, queryWord && haystack.includes(queryWord) ? 1 : 0.6)
 
-      const explore = (isStyleSearch && !hitScores.length ? EXPLORE_BONUS : 0)
+      const explore = isStyleSearch && !hitScores.length ? EXPLORE_BONUS : 0
       const score = calcScore({ familiarity, seedSim, fresh, match }) + explore
 
       const existing = rows.get(key)
@@ -505,7 +561,15 @@ const pullCandidates = async (
         existing.score = Math.max(existing.score, score, calcScore(existing))
       } else {
         rows.set(key, {
-          key, info, familiarity, seedSim, fresh, match, score, platforms: 1, order: order++,
+          key,
+          info,
+          familiarity,
+          seedSim,
+          fresh,
+          match,
+          score,
+          platforms: 1,
+          order: order++,
           isSeedSong: seedKeySet.has(key),
         })
       }
@@ -520,14 +584,19 @@ const pullCandidates = async (
     const directFam = 1
     const directSeedSim = 0.5 + 0.5 * (seed.weight / maxSeedWeight)
     const directFresh = seed.isLove ? 1 : 0.8
-    const directScore = calcScore({ familiarity: directFam, seedSim: directSeedSim, fresh: directFresh, match: 0 })
+    const directScore = calcScore({
+      familiarity: directFam,
+      seedSim: directSeedSim,
+      fresh: directFresh,
+      match: 0,
+    })
     if (existing) {
       existing.familiarity = Math.max(existing.familiarity, directFam)
       existing.seedSim = Math.max(existing.seedSim, directSeedSim)
       existing.fresh = Math.max(existing.fresh, directFresh)
       existing.score = Math.max(existing.score, directScore, calcScore(existing))
       existing.isSeedSong = true
-    } else {
+    } else if (!seed.info.lookupOnly) {
       rows.set(seed.key, {
         key: seed.key,
         info: seed.info,
@@ -563,22 +632,17 @@ const pickSongs = (candidates: Candidate[]): RecMusicInfo[] => {
   const songs: RecMusicInfo[] = []
   const perArtist = new Map<string, number>()
   const seenTitle = new Set<string>()
-  let englishCount = 0
 
   const take = (c: Candidate, cap: number): boolean => {
     // 同一歌名只保留一首：即便歌手不同 / 版本不同，也不在同一歌单重复出现。
     const titleKey = titleIdentityKey(c.info)
     if (!titleKey || seenTitle.has(titleKey)) return false
-    // 英文名歌曲硬上限：候选按分数降序，先入选的是最贴合口味的英文歌。
-    const isEnglish = isEnglishTitle(c.info)
-    if (isEnglish && englishCount >= MAX_ENGLISH_SONGS) return false
     const artist = artistKey(c.info.singer)
     const used = perArtist.get(artist) || 0
     if (used >= cap) return false
     songs.push(c.info)
     seenTitle.add(titleKey)
     perArtist.set(artist, used + 1)
-    if (isEnglish) englishCount++
     return true
   }
 
@@ -586,9 +650,7 @@ const pickSongs = (candidates: Candidate[]): RecMusicInfo[] => {
   // 新歌 = 不在收藏歌单、也不在高频收听池（用精确的 isSeedSong 判定，不受以歌搜歌加成干扰）。
   // 只保留曲风匹配(match>=0.5)的；宁可不足 DISCOVERY_QUOTA 首，也不塞不契合口味的歌。
   // candidates 已按分数降序，取到的是最贴合个人口味的新歌，而不是随机塞歌。
-  const discoveries = candidates.filter(
-    (c) => !c.isSeedSong && c.match >= 0.5
-  )
+  const discoveries = candidates.filter((c) => !c.isSeedSong && c.match >= 0.5)
   for (const c of discoveries) {
     if (songs.length >= DISCOVERY_QUOTA) break
     take(c, PER_ARTIST)
@@ -604,68 +666,89 @@ const pickSongs = (candidates: Candidate[]): RecMusicInfo[] => {
   return songs.slice(0, LIMIT)
 }
 
-const build = async (date: string, batch: number): Promise<PersonalDailyRec> => {
-  const end = midnight(Date.now())
-  const profile = await buildProfile(end)
-  const recent = await loadRecentKeys()
-  const candidates = await pullCandidates(profile, recent, batch)
-  const songs = pickSongs(candidates)
-    .map(normalizeRecSong)
-    .filter((s): s is RecMusicInfo => s != null)
+const validRec = (rec: PersonalDailyRec | null, date: string): rec is PersonalDailyRec =>
+  !!rec && rec.date === date && Array.isArray(rec.songs)
 
-  // 记住本次结果，供下一批降权。
-  await saveRecentKeys([...recent, ...songs.map(infoKey)])
+const emptyRec = (date: string, batch = 1): PersonalDailyRec => ({
+  date,
+  songs: [],
+  savedAt: 0,
+  batch,
+})
 
-  try {
-    await deps.saveData(PROFILE_KEY, profile)
-  } catch {
-    // 非关键步骤
-  }
-
-  return { date, songs, savedAt: Date.now(), batch }
+interface Generation {
+  date: string
+  scope: PersonalDailyScope
+  promise: Promise<PersonalDailyRec>
 }
 
-export const cachedPersonalDailyRec = (): PersonalDailyRec | null => memory
+let generating: Generation | null = null
+
+subscribePersonalDailyInvalidation(() => {
+  memory = null
+  generating = null
+})
+
+export const cachedPersonalDailyRec = (): PersonalDailyRec | null =>
+  validRec(memory, dateKey(Date.now())) ? memory : null
 
 export const getPersonalDailyRec = async (force = false): Promise<PersonalDailyRec> => {
-  const date = dateKey(Date.now())
-  if (!force && memory?.date === date) return memory
-  if (!force) {
-    try {
-      const stored = await deps.getData<PersonalDailyRec>(STORAGE_KEY)
-      if (stored?.date === date && Array.isArray(stored.songs)) {
-        const songs = stored.songs
-          .map(normalizeRecSong)
-          .filter((s): s is RecMusicInfo => s != null)
-        memory = {
-          date: stored.date,
-          songs,
-          savedAt: stored.savedAt ?? 0,
-          batch: stored.batch ?? 1,
-        }
-        // 旧版缓存里存有 kw 无 id / tx 裸 id 的歌曲，读出来后回写规范化结果。
-        if (songs.length !== stored.songs.length || songs.some((s, i) => s !== stored.songs[i])) {
-          try {
-            await deps.saveData(STORAGE_KEY, memory)
-          } catch {
-            // 回写失败不影响本次会话
-          }
-        }
-        return memory
-      }
-    } catch {
-      // 快照损坏则忽略，从收听数据重建。
+  const scope = await capturePersonalDailyScope()
+  const now = Date.now()
+  const date = dateKey(now)
+  if (!scope) return emptyRec(date)
+  if (generating?.date === date && generating.scope === scope) return generating.promise
+  if (!force && validRec(memory, date)) return memory
+
+  const current = { date, scope } as Generation
+  const isCurrent = () => scope.active && generating === current && dateKey(Date.now()) === date
+  generating = current
+  current.promise = (async () => {
+    const previous = validRec(memory, date)
+      ? memory
+      : await deps.getData<PersonalDailyRec>(STORAGE_KEY)
+    if (!isCurrent()) return emptyRec(date)
+    if (!force && validRec(previous, date)) {
+      memory = previous
+      return previous
     }
-  }
-  const nextBatch = force ? (memory?.date === date ? (memory?.batch ?? 1) + 1 : 1) : 1
-  const next = await build(date, nextBatch)
-  memory = next
-  try {
-    await deps.saveData(STORAGE_KEY, next)
-  } catch {
-    // 内存副本足够支撑本次启动。
-  }
-  return next
+    const batch = force && validRec(previous, date) ? (previous.batch ?? 1) + 1 : 1
+    const profile = await buildProfile(midnight(now))
+    if (!isCurrent()) return emptyRec(date, batch)
+    const recent = await loadRecentKeys()
+    if (!isCurrent()) return emptyRec(date, batch)
+    const candidates = await pullCandidates(profile, recent, batch, scope, isCurrent)
+    if (!isCurrent()) return emptyRec(date, batch)
+    const songs = pickSongs(candidates)
+
+    const result = { date, songs, savedAt: Date.now(), batch }
+    await persistPersonalDailyResult(isCurrent, [
+      [STORAGE_KEY, result],
+      [PROFILE_KEY, profile],
+      [HISTORY_KEY, [...recent, ...songs.map(infoKey)].slice(-HISTORY_KEEP)],
+    ])
+    if (!isCurrent()) return emptyRec(date, batch)
+    memory = result
+    return result
+  })()
+    .catch(async () => {
+      if (memory && validRec(memory, date)) return memory
+      const stored = await deps.getData<PersonalDailyRec>(STORAGE_KEY).catch(() => null)
+      if (validRec(stored, date)) {
+        memory = stored
+        return stored
+      }
+      const result = emptyRec(date)
+      if (dateKey(Date.now()) === date) {
+        memory = result
+        await persistPersonalDailyResult(() => true, [[STORAGE_KEY, result]])
+      }
+      return result
+    })
+    .finally(() => {
+      if (generating === current) generating = null
+    })
+  return current.promise
 }
 
 /** 「换一批」：强制重建，并记住上一批歌曲以便降权。 */

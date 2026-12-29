@@ -300,6 +300,18 @@ const CheckIcon = ({ size, color }: { size: number; color: string }) => (
   </Svg>
 )
 
+const MultiSelectIcon = ({ size, color }: { size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M13 5h8M13 12h8M13 19h8M3 17l2 2 4-4M3 7l2 2 4-4"
+      stroke={color}
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+)
+
 const LyricIcon = ({ size, color }: { size: number; color: string }) => (
   <Svg width={size} height={size} viewBox="0 0 1024 1024" fill={color}>
     <Path d="M198.070857 73.142857l30.72 41.984a2919.862857 2919.862857 0 0 1 94.208 130.048l-90.112 62.464c-27.282286-42.349714-68.242286-99.693714-122.88-172.032L198.070857 73.142857z m174.08 41.984h569.344v754.688c0 34.157714-4.096 60.416-12.288 78.848a74.971429 74.971429 0 0 1-41.984 40.96c-19.748571 8.192-47.762286 12.288-83.968 12.288h-128l-21.504-99.328h111.616c19.090286 0 33.426286-2.048 43.008-6.144a30.573714 30.573714 0 0 0 18.432-19.456c3.437714-8.850286 5.12-22.162286 5.12-39.936V220.598857H372.150857V115.126857z m-23.552 299.008V313.782857h435.2v100.352h-435.2zM73.142857 391.606857h192.512v400.384l72.704-66.56 22.528 119.808-157.696 140.288-67.584-74.752c9.508571-11.629714 15.725714-23.552 18.432-35.84 3.437714-12.288 5.12-29.330286 5.12-51.2V502.198857H73.142857V391.606857z m312.32 453.632V503.222857h352.256v342.016H385.462857zM638.390857 600.502857H485.814857v148.48h152.576V600.502857z" />
@@ -365,6 +377,72 @@ const WebVisualizerIcon = ({ size, color }: { size: number; color: string }) => 
 const DragHandleIcon = ({ size, color }: { size: number; color: string }) => (
   <Svg width={size} height={size} viewBox="0 0 1024 1024" fill={color}>
     <Path d="M579.2 749.312a61.397333 61.397333 0 0 1 61.354667-61.397333 61.354667 61.354667 0 0 1 61.354666 61.397333A61.354667 61.354667 0 0 1 640.725333 810.666667a61.397333 61.397333 0 0 1-61.525333-61.354667z m-280.533333 0a61.354667 61.354667 0 0 1 61.354666-61.397333 61.397333 61.397333 0 0 1 61.354667 61.397333A61.397333 61.397333 0 0 1 360.021333 810.666667 61.354667 61.354667 0 0 1 298.666667 749.312zM579.2 512a61.354667 61.354667 0 0 1 61.354667-61.354667A61.354667 61.354667 0 0 1 701.952 512a61.354667 61.354667 0 0 1-61.354667 61.354667A61.397333 61.397333 0 0 1 579.2 512zM298.666667 512a61.354667 61.354667 0 0 1 61.354666-61.354667A61.354667 61.354667 0 0 1 421.418667 512a61.397333 61.397333 0 0 1-61.354667 61.354667A61.354667 61.354667 0 0 1 298.666667 512z m280.533333-237.312A61.397333 61.397333 0 0 1 640.725333 213.333333a61.354667 61.354667 0 0 1 61.354667 61.354667 61.354667 61.354667 0 0 1-61.354667 61.354667 61.354667 61.354667 0 0 1-61.525333-61.354667zM298.666667 274.688A61.354667 61.354667 0 0 1 360.021333 213.333333a61.397333 61.397333 0 0 1 61.354667 61.354667 61.354667 61.354667 0 0 1-61.354667 61.354667A61.354667 61.354667 0 0 1 298.666667 274.688z" />
+  </Svg>
+)
+
+const CopyOffIcon = ({ size, color }: { size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M19.414 19.415a2 2 0 0 1-1.414.585h-8a2 2 0 0 1-2-2v-8c0-.554.225-1.055.589-1.417m3.411-.583h6a2 2 0 0 1 2 2v6"
+      stroke={color}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Path
+      d="M16 8v-2a2 2 0 0 0-2-2h-6m-3.418.59c-.36.36-.582.86-.582 1.41v8a2 2 0 0 0 2 2h2"
+      stroke={color}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Path
+      d="M3 3l18 18"
+      stroke={color}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+)
+
+const PhotoSearchIcon = ({ size, color }: { size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M15 8h.01"
+      stroke={color}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Path
+      d="M11.5 21h-5.5a3 3 0 0 1-3-3v-12a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v5.5"
+      stroke={color}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Path
+      d="M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0"
+      stroke={color}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Path
+      d="M20.2 20.2l1.8 1.8"
+      stroke={color}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Path
+      d="M3 16l5-5c.928-.893 2.072-.893 3 0l2 2"
+      stroke={color}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
   </Svg>
 )
 
@@ -581,6 +659,12 @@ export const SvgIcon = memo(({ name, size = 15, rawSize, color = '#000', style }
         return <AnalyticsTrendIcon size={finalSize} color={color} />
       case 'check':
         return <CheckIcon size={finalSize} color={color} />
+      case 'multi-select':
+        return <MultiSelectIcon size={finalSize} color={color} />
+      case 'dedupe':
+        return <CopyOffIcon size={finalSize} color={color} />
+      case 'cover-match':
+        return <PhotoSearchIcon size={finalSize} color={color} />
       default:
         return <ActionPathIcon name={name} size={finalSize} color={color} />
     }

@@ -1,47 +1,60 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { ScrollView, TouchableOpacity, View, TextInput, Switch } from 'react-native'
-import { useBottomPlayerSafePadding } from '@/hooks/useBottomPlayerSafePadding'
+import { Pressable, ScrollView, TextInput, View } from 'react-native'
+
 import Text from '@/components/common/Text'
 import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/ConfirmAlert'
-import { useTheme } from '@/store/theme/hook'
-import { useI18n } from '@/lang'
+import AkSwitch from '@/screens/Home/Views/Setting/prts/AkSwitch'
+import { useBottomPlayerSafePadding } from '@/hooks/useBottomPlayerSafePadding'
+import { useI18n, type Message } from '@/lang'
 import { useSettingValue } from '@/store/setting/hook'
 import { updateSetting } from '@/core/common'
-import { createStyle, toast } from '@/utils/tools'
 import { clearPlayStats } from '@/core/player/playStatsStore'
-import Card from '../components/Card'
+import SectionCard from '../components/Card'
+import { STATS, HAIR, useStatsTokens } from '../components/tokens'
+import { hexAlpha } from '../components/format'
+import { showToast } from '../components/toast'
+
+type ModeKey =
+  | 'playStats.enableOnline'
+  | 'playStats.enableLocal'
+  | 'playStats.enableWeb'
+  | 'playStats.enableXiaoai'
+
+const MODE_ITEMS: { key: ModeKey; labelKey: keyof Message }[] = [
+  { key: 'playStats.enableOnline', labelKey: 'play_stats_config_mode_online' },
+  { key: 'playStats.enableLocal', labelKey: 'play_stats_config_mode_local' },
+  { key: 'playStats.enableWeb', labelKey: 'play_stats_config_mode_web' },
+  { key: 'playStats.enableXiaoai', labelKey: 'play_stats_config_mode_xiaoai' },
+]
+
+const MIN_THRESHOLD = 1
+const MAX_THRESHOLD = 120
+
+const clampThreshold = (value: number) =>
+  Math.min(MAX_THRESHOLD, Math.max(MIN_THRESHOLD, value))
 
 const ModeRow = memo(
-  ({
-    label,
-    checked,
-    onChange,
-  }: {
-    label: string
-    checked: boolean
-    onChange: (v: boolean) => void
-  }) => {
-    const theme = useTheme()
+  ({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) => {
+    const { s, c } = useStatsTokens()
+
     return (
-      <View style={styles.modeRow}>
-        <Text size={14} style={styles.modeLabel}>
+      <View style={{ height: s(STATS.rowH), flexDirection: 'row', alignItems: 'center' }}>
+        <Text
+          size={14}
+          color={c.fg}
+          numberOfLines={2}
+          style={{ flex: 1, lineHeight: s(18), paddingRight: s(10) }}
+        >
           {label}
         </Text>
-        <Text size={12} color={theme['c-primary-font']}>
-          {checked ? 'ON' : 'OFF'}
-        </Text>
-        <Switch
-          value={checked}
-          onValueChange={onChange}
-          trackColor={{ true: theme['c-primary'], false: theme['c-600'] }}
-        />
+        <AkSwitch value={checked} onChange={onChange} />
       </View>
     )
   }
 )
 
 export default memo(() => {
-  const theme = useTheme()
+  const { s, c } = useStatsTokens()
   const t = useI18n()
   const bottomSafePadding = useBottomPlayerSafePadding()
   const minListen = useSettingValue('playStats.minListenSeconds')
@@ -50,102 +63,134 @@ export default memo(() => {
   const enableWeb = useSettingValue('playStats.enableWeb')
   const enableXiaoai = useSettingValue('playStats.enableXiaoai')
   const confirmRef = useRef<ConfirmAlertType>(null)
+  const focusedRef = useRef(false)
   const [thresholdText, setThresholdText] = useState(String(minListen))
 
   useEffect(() => {
+    if (focusedRef.current) return
     setThresholdText(String(minListen))
   }, [minListen])
 
-  const handleThreshold = useCallback((text: string) => {
-    setThresholdText(text)
-    const digits = text.replace(/\D/g, '')
-    if (digits === '') return
-    const n = Math.max(1, Math.min(120, parseInt(digits, 10)))
-    updateSetting({ 'playStats.minListenSeconds': n })
+  const handleThresholdChange = useCallback((text: string) => {
+    const digits = text.replace(/\D/g, '').slice(0, 3)
+    setThresholdText(digits)
+    if (!digits) return
+    updateSetting({ 'playStats.minListenSeconds': clampThreshold(parseInt(digits, 10)) })
   }, [])
 
+  const handleThresholdFocus = useCallback(() => {
+    focusedRef.current = true
+  }, [])
+
+  const handleThresholdBlur = useCallback(() => {
+    focusedRef.current = false
+    const digits = thresholdText.replace(/\D/g, '')
+    setThresholdText(digits ? String(clampThreshold(parseInt(digits, 10))) : String(minListen))
+  }, [thresholdText, minListen])
+
   const handleToggle = useCallback(
-    (key: keyof LX.AppSetting) => (value: boolean) => {
+    (key: ModeKey) => (value: boolean) => {
       updateSetting({ [key]: value } as Partial<LX.AppSetting>)
     },
     []
   )
 
   const handleClear = useCallback(() => {
-    clearPlayStats()
-    toast(t('play_stats_cleared'))
+    void clearPlayStats().then(
+      () => showToast(t('play_stats_cleared')),
+      () => showToast(t('play_stats_read_failed'))
+    )
   }, [t])
+
+  const modes: Record<ModeKey, boolean> = {
+    'playStats.enableOnline': enableOnline,
+    'playStats.enableLocal': enableLocal,
+    'playStats.enableWeb': enableWeb,
+    'playStats.enableXiaoai': enableXiaoai,
+  }
 
   return (
     <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomSafePadding }]}
+      style={{ flex: 1 }}
+      contentContainerStyle={{
+        paddingTop: s(12),
+        paddingBottom: Math.max(bottomSafePadding, s(24)),
+      }}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
     >
-      <Card title={t('play_stats_config_title')}>
-        <View style={styles.threshold}>
-          <View style={styles.thresholdLabel}>
-            <Text size={13}>{t('play_stats_config_threshold')}</Text>
-            <Text size={11} color={theme['c-font-label']} style={styles.thresholdTip}>
-              {t('play_stats_config_threshold_desc')}
+      <SectionCard title={t('play_stats_config_title')}>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginTop: s(12) }}>
+          <View style={{ flex: 1, paddingRight: s(10) }}>
+            <Text size={13.5} color={c.fg} style={{ lineHeight: s(18) }}>
+              {t('play_stats_config_threshold')}
             </Text>
           </View>
-          <View style={styles.thresholdInputBox}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', paddingTop: s(1) }}>
             <TextInput
               value={thresholdText}
-              onChangeText={handleThreshold}
+              onChangeText={handleThresholdChange}
+              onFocus={handleThresholdFocus}
+              onBlur={handleThresholdBlur}
               keyboardType="number-pad"
+              maxLength={3}
+              selectionColor={c.accent}
               style={{
-                ...styles.thresholdInput,
-                color: theme['c-primary-font'],
-                borderColor: theme['c-600'],
+                width: s(64),
+                height: s(36),
+                borderRadius: s(8),
+                borderWidth: HAIR,
+                borderColor: c.knob,
+                backgroundColor: c.idle,
+                color: c.fg,
+                fontSize: s(14),
+                fontWeight: '600',
+                textAlign: 'center',
+                fontVariant: ['tabular-nums'],
+                paddingVertical: 0,
+                paddingHorizontal: s(6),
               }}
             />
-            <Text size={12} color={theme['c-font-label']}>
+            <Text size={12.5} color={c.fg3} style={{ marginLeft: s(4) }}>
               s
             </Text>
           </View>
         </View>
-      </Card>
+      </SectionCard>
 
-      <Card title={t('play_stats_config_mode_title')} desc={t('play_stats_config_mode_note')}>
-        <ModeRow
-          label={t('play_stats_config_mode_online')}
-          checked={enableOnline}
-          onChange={handleToggle('playStats.enableOnline')}
-        />
-        <ModeRow
-          label={t('play_stats_config_mode_local')}
-          checked={enableLocal}
-          onChange={handleToggle('playStats.enableLocal')}
-        />
-        <ModeRow
-          label={t('play_stats_config_mode_web')}
-          checked={enableWeb}
-          onChange={handleToggle('playStats.enableWeb')}
-        />
-        <ModeRow
-          label={t('play_stats_config_mode_xiaoai')}
-          checked={enableXiaoai}
-          onChange={handleToggle('playStats.enableXiaoai')}
-        />
-      </Card>
+      <SectionCard title={t('play_stats_config_mode_title')}>
+        <View style={{ marginTop: s(4) }}>
+          {MODE_ITEMS.map((item) => (
+            <ModeRow
+              key={item.key}
+              label={t(item.labelKey)}
+              checked={modes[item.key]}
+              onChange={handleToggle(item.key)}
+            />
+          ))}
+        </View>
+      </SectionCard>
 
-      <Card title={t('play_stats_clear')}>
-        <TouchableOpacity
-          style={styles.clearBtn}
+      <SectionCard title={t('play_stats_clear')}>
+        <Text color={c.fg3} size={13}>{t('play_stats_retention')}</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('play_stats_clear')}
           onPress={() => confirmRef.current?.setVisible(true)}
+          style={({ pressed }) => ({
+            height: s(44),
+            marginTop: s(12),
+            borderRadius: s(10),
+            backgroundColor: hexAlpha(c.danger, pressed ? 0.2 : 0.12),
+            alignItems: 'center',
+            justifyContent: 'center',
+          })}
         >
-          <Text size={13} color={theme['c-primary-font']}>
+          <Text size={13.5} color={c.danger} style={{ fontWeight: '600' }}>
             {t('play_stats_clear')}
           </Text>
-        </TouchableOpacity>
-      </Card>
-
-      <Card title={t('play_stats_config_desc_title')}>
-        <Text size={12} color={theme['c-font-label']}>
-          {t('play_stats_config_desc_text')}
-        </Text>
-      </Card>
+        </Pressable>
+      </SectionCard>
 
       <ConfirmAlert
         ref={confirmRef}
@@ -156,49 +201,4 @@ export default memo(() => {
       />
     </ScrollView>
   )
-})
-
-const styles = createStyle({
-  scroll: {
-    flex: 1,
-  },
-  scrollContent: {},
-  threshold: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 12,
-  },
-  thresholdLabel: {
-    flex: 1,
-    paddingRight: 10,
-  },
-  thresholdTip: {
-    marginTop: 3,
-  },
-  thresholdInputBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  thresholdInput: {
-    width: 64,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderWidth: 1,
-    borderRadius: 6,
-    textAlign: 'center',
-    marginRight: 4,
-  },
-  modeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-  },
-  modeLabel: {
-    flex: 1,
-  },
-  clearBtn: {
-    marginTop: 10,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
 })

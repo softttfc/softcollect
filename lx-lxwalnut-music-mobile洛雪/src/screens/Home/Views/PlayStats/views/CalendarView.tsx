@@ -1,49 +1,61 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react'
-import { ScrollView, TouchableOpacity, View } from 'react-native'
-import { useBottomPlayerSafePadding } from '@/hooks/useBottomPlayerSafePadding'
-import Text from '@/components/common/Text'
-import Badge from '@/components/common/Badge'
-import { QUALITY_BADGE_TYPE, getQualityBadgeText } from '@/utils/qualityBadge'
-import { Icon } from '@/components/common/Icon'
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
+
 import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/ConfirmAlert'
-import { useTheme } from '@/store/theme/hook'
+import { Icon } from '@/components/common/Icon'
+import Text from '@/components/common/Text'
+import { PLAYBACK_SOURCE_COLORS, PLAYBACK_SOURCE_LABELS } from '@/config/constant'
+import { removePlayStatsItem, retentionStart } from '@/core/player/playStatsStore'
+import { useBottomPlayerSafePadding } from '@/hooks/useBottomPlayerSafePadding'
 import { useI18n } from '@/lang'
-import { createStyle, toast } from '@/utils/tools'
-import { playOnlineList } from '@/core/list'
-import { removePlayStatsItem } from '@/core/player/playStatsStore'
-import Card, { EmptyTip } from '../components/Card'
-import { HeatCell } from '../components/Heatmap'
 import {
   buildCalendarMonth,
   buildDayDetail,
   formatClock,
   formatDuration,
+  getDayStart,
+  getMonthRange,
   type HeatmapDay,
 } from '@/utils/playStatsAggregation'
 
+import { useStatsQuery } from '../hooks'
+import { createMonthProjection } from '@/core/player/playStatsQuery'
+import { statsMonth, playStatsMonthRevision } from '@/core/player/playStatsStore'
+import SectionCard, { EmptyTip } from '../components/Card'
+import { HeatCell } from '../components/Heatmap'
+import { playStatsRecords } from '../components/playRecords'
+import { showToast } from '../components/toast'
+import { STATS, WEEK_LABELS, useStatsTokens } from '../components/tokens'
+
 type StatsItem = LX.Player.PlayStatsItem
 
-const WEEK_LABELS = ['一', '二', '三', '四', '五', '六', '日']
-
 interface Props {
-  list: StatsItem[]
   now: number
 }
 
-export default memo(({ list, now }: Props) => {
-  const theme = useTheme()
+const LIST_ID = 'play_stats_calendar'
+
+export default memo(({ now }: Props) => {
+  const { s, c } = useStatsTokens()
   const t = useI18n()
   const bottomSafePadding = useBottomPlayerSafePadding()
   const confirmRef = useRef<ConfirmAlertType>(null)
-  const pendingDeleteRef = useRef<string | null>(null)
+  const pendingDeleteRef = useRef<{ item: StatsItem; month: string } | null>(null)
 
-  const nowDate = useMemo(() => new Date(now), [now])
-  const [cursor, setCursor] = useState(() => ({
-    year: nowDate.getFullYear(),
-    month: nowDate.getMonth(),
-  }))
+  const [cursor, setCursor] = useState(() => {
+    const d = new Date(now)
+    return { year: d.getFullYear(), month: d.getMonth() }
+  })
   const [selectedDayTs, setSelectedDayTs] = useState<number | null>(null)
-  const [deleteVersion, setDeleteVersion] = useState(0)
+  const month = statsMonth(new Date(cursor.year, cursor.month, 1).getTime())
+  // Calendar keeps only the visible month, including its day details.
+  const projectMonth = useMemo(() => createMonthProjection(items => items), [month])
+  const query = useCallback(() => projectMonth(month), [projectMonth, month])
+  const monthRevision = useCallback(() => playStatsMonthRevision(month), [month])
+  const result = useStatsQuery(query, monthRevision)
+  const list = result?.value ?? []
+  const prevDisabled = new Date(cursor.year, cursor.month, 1).getTime() <= retentionStart(now)
+  const nextDisabled = new Date(cursor.year, cursor.month + 1, 1).getTime() > now
 
   const units = useMemo(
     () => ({
@@ -54,27 +66,31 @@ export default memo(({ list, now }: Props) => {
     [t]
   )
 
+  const todayStart = useMemo(() => getDayStart(now), [now])
+
   const calendar = useMemo(
-    () => buildCalendarMonth(list, cursor.year, cursor.month),
+    () => buildCalendarMonth(list, cursor.year, cursor.month, true),
     [list, cursor.year, cursor.month]
   )
 
+  // keep the selected day only while it still belongs to the visible month
   const selectedDay = useMemo(() => {
-    if (selectedDayTs != null && calendar.cells.some((c) => c && c.ts === selectedDayTs))
+    if (selectedDayTs != null && calendar.cells.some((cell) => cell?.ts === selectedDayTs)) {
       return selectedDayTs
-    const activeCells = calendar.cells.filter((c): c is HeatmapDay => !!c && c.count > 0)
+    }
+    const activeCells = calendar.cells.filter((cell): cell is HeatmapDay => !!cell && cell.count > 0)
     if (activeCells.length) return activeCells[activeCells.length - 1].ts
     return null
   }, [calendar, selectedDayTs])
 
   const dayDetail = useMemo(
-    () => (selectedDay == null ? null : buildDayDetail(list, selectedDay)),
-    [list, selectedDay, deleteVersion]
+    () => (selectedDay == null ? null : buildDayDetail(list, selectedDay, getMonthRange(cursor.year, cursor.month))),
+    [list, selectedDay, cursor.year, cursor.month]
   )
 
   const changeMonth = useCallback((offset: number) => {
-    setCursor((c) => {
-      const d = new Date(c.year, c.month + offset, 1)
+    setCursor((prev) => {
+      const d = new Date(prev.year, prev.month + offset, 1)
       return { year: d.getFullYear(), month: d.getMonth() }
     })
   }, [])
@@ -83,231 +99,259 @@ export default memo(({ list, now }: Props) => {
     setSelectedDayTs(day.ts)
   }, [])
 
-  const playItems = useCallback(
+  const handlePlay = useCallback(
     (items: StatsItem[], index: number, random: boolean) => {
-      const playable = items.filter((i) => i.musicInfo)
-      if (!playable.length) {
-        toast(t('play_stats_calendar_unplayable'))
-        return
+      if (!playStatsRecords(items, index, LIST_ID, random)) {
+        showToast(t('play_stats_calendar_unplayable'))
       }
-      const seen = new Set<string>()
-      const deduped: typeof playable = []
-      for (const item of playable) {
-        const mid = (item.musicInfo as LX.Music.MusicInfo | null)?.id
-        if (!mid || seen.has(mid)) continue
-        seen.add(mid)
-        deduped.push(item)
-      }
-      let queue = deduped
-      let targetIndex = index
-      if (random) {
-        queue = deduped.slice().sort(() => Math.random() - 0.5)
-        targetIndex = 0
-      } else {
-        const target = items[index]
-        const targetMid = (target?.musicInfo as LX.Music.MusicInfo | null)?.id
-        targetIndex = Math.max(
-          deduped.findIndex((i) => (i.musicInfo as LX.Music.MusicInfo | null)?.id === targetMid),
-          0
-        )
-      }
-      void playOnlineList(
-        'play_stats_calendar',
-        queue.map((i) => i.musicInfo) as LX.Music.MusicInfoOnline[],
-        targetIndex
-      )
     },
     [t]
   )
 
-  const handleDelete = useCallback((id: string) => {
-    pendingDeleteRef.current = id
+  const handleDelete = useCallback((item: StatsItem) => {
+    pendingDeleteRef.current = { item, month }
     confirmRef.current?.setVisible(true)
-  }, [])
+  }, [month])
 
   const confirmDelete = useCallback(() => {
-    const id = pendingDeleteRef.current
+    const pending = pendingDeleteRef.current
     pendingDeleteRef.current = null
-    if (!id) return
-    removePlayStatsItem(id)
-    setDeleteVersion((v) => v + 1)
-  }, [])
+    if (!pending) return
+    void removePlayStatsItem(pending.item.id, pending.item.playedAt, pending.month).catch(() => showToast(t('play_stats_read_failed')))
+  }, [t])
 
-  const monthTitle = t('play_stats_calendar_month', { year: cursor.year, month: cursor.month + 1 })
+  const monthTitle = t('play_stats_calendar_month', {
+    year: cursor.year,
+    month: cursor.month + 1,
+  })
 
-  const dayTitle =
-    selectedDay != null
-      ? t('play_stats_calendar_day_title', {
-          month: new Date(selectedDay).getMonth() + 1,
-          day: new Date(selectedDay).getDate(),
-        })
-      : ''
+  const selectedDate = selectedDay == null ? null : new Date(selectedDay)
+  const dayTitle = selectedDate
+    ? t('play_stats_calendar_day_title', {
+        month: selectedDate.getMonth() + 1,
+        day: selectedDate.getDate(),
+      })
+    : ''
+  const dayItems = dayDetail?.items ?? []
+  const hasItems = dayItems.length > 0
 
   return (
-    <View style={styles.container}>
+    <View style={{ flex: 1 }}>
       <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomSafePadding }]}
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          paddingTop: s(STATS.screenPad),
+          paddingBottom: Math.max(bottomSafePadding, s(24)),
+        }}
+        showsVerticalScrollIndicator={false}
       >
-        <Card
+        {!result ? <ActivityIndicator color={c.accent} /> : null}
+        {result?.error ? <Text color={c.fg3}>{t('play_stats_read_failed')}</Text> : null}
+        <SectionCard
           title={t('play_stats_calendar_title')}
           right={
-            <View style={styles.monthNav}>
-              <TouchableOpacity
-                style={styles.navBtn}
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={prevDisabled}
                 onPress={() => {
                   changeMonth(-1)
                 }}
+                style={({ pressed }) => [
+                  {
+                    width: s(28),
+                    height: s(28),
+                    borderRadius: s(8),
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  },
+                  pressed && { backgroundColor: c.press },
+                  prevDisabled && { opacity: 0.35 },
+                ]}
               >
-                <Icon name="chevron-left" size={14} color={theme['c-font-label']} />
-              </TouchableOpacity>
-              <Text size={13} style={styles.monthTitle}>
+                <Icon name="chevron-left" rawSize={s(14)} color={c.fg2} />
+              </Pressable>
+              <Text
+                size={13.5}
+                color={c.fg}
+                numberOfLines={1}
+                style={{ minWidth: s(96), textAlign: 'center', fontVariant: ['tabular-nums'] }}
+              >
                 {monthTitle}
               </Text>
-              <TouchableOpacity
-                style={styles.navBtn}
+              <Pressable
+                accessibilityRole="button"
+                disabled={nextDisabled}
                 onPress={() => {
                   changeMonth(1)
                 }}
+                style={({ pressed }) => [
+                  {
+                    width: s(28),
+                    height: s(28),
+                    borderRadius: s(8),
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  },
+                  pressed && { backgroundColor: c.press },
+                  nextDisabled && { opacity: 0.35 },
+                ]}
               >
-                <Icon name="chevron-right" size={14} color={theme['c-font-label']} />
-              </TouchableOpacity>
+                <Icon name="chevron-right" rawSize={s(14)} color={c.fg2} />
+              </Pressable>
             </View>
           }
         >
-          <View style={styles.weekRow}>
-            {WEEK_LABELS.map((w) => (
-              <Text key={w} size={11} color={theme['c-font-label']} style={styles.weekText}>
-                {w}
-              </Text>
+          <View style={{ flexDirection: 'row', marginTop: s(12) }}>
+            {WEEK_LABELS.map((label) => (
+              <View key={label} style={{ width: `${100 / 7}%`, alignItems: 'center' }}>
+                <Text size={11.5} color={c.fg3} numberOfLines={1}>
+                  {label}
+                </Text>
+              </View>
             ))}
           </View>
-          <View style={styles.grid}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: s(6) }}>
             {calendar.cells.map((cell, index) => (
-              <View key={cell ? cell.ts : `empty_${index}`} style={styles.gridCell}>
+              <View
+                key={cell ? cell.ts : `blank_${index}`}
+                style={{ width: `${100 / 7}%`, alignItems: 'center', marginVertical: s(4) }}
+              >
                 <HeatCell
                   day={cell}
-                  size={30}
+                  size={38}
                   showLabel
                   selected={!!cell && cell.ts === selectedDay}
+                  today={!!cell && cell.ts === todayStart}
                   onPress={handlePressDay}
                 />
               </View>
             ))}
           </View>
-          <Text size={12} color={theme['c-font-label']} style={styles.summary}>
+          <Text size={12.5} color={c.fg3} style={{ marginTop: s(12), textAlign: 'center' }}>
             {t('play_stats_calendar_summary', {
               days: calendar.activeDays,
               count: calendar.totalCount,
               time: formatDuration(calendar.totalSec, units),
             })}
           </Text>
-        </Card>
+        </SectionCard>
 
-        <Card
-          title={dayTitle || t('play_stats_calendar_day_empty')}
-          right={
-            dayDetail && dayDetail.count > 0 ? (
-              <View style={styles.actionRow}>
-                <TouchableOpacity
-                  style={{ ...styles.actionBtn, backgroundColor: theme['c-primary-alpha-800'] }}
-                  onPress={() => {
-                    playItems(dayDetail.items, 0, false)
-                  }}
-                >
-                  <Icon name="play-outline" size={13} color={theme['c-primary-font']} />
-                  <Text size={13} color={theme['c-primary-font']} style={styles.actionText}>
-                    {t('play_stats_calendar_play_all')}
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={{ ...styles.actionBtn, backgroundColor: theme['c-button-background'] }}
-                  onPress={() => {
-                    playItems(dayDetail.items, 0, true)
-                  }}
-                >
-                  <Icon name="list-random" size={13} color={theme['c-font']} />
-                  <Text size={13} style={styles.actionText}>
-                    {t('play_stats_calendar_play_random')}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View style={styles.summaryText}>
-                <Text size={12} color={theme['c-font-label']}>
-                  {dayDetail
-                    ? t('play_stats_calendar_summary', {
-                        days: dayDetail.count > 0 ? 1 : 0,
-                        count: dayDetail.count,
-                        time: formatDuration(dayDetail.totalSec, units),
-                      })
-                    : ''}
-                </Text>
-              </View>
-            )
-          }
-        >
-          {dayDetail && dayDetail.items.length ? (
-            dayDetail.items.map((item, index) => (
-              <View key={item.id} style={styles.tlRow}>
-                <View style={styles.tlLeft}>
-                  <Text size={12} color={theme['c-font-label']}>
-                    {formatClock(item.playedAt)}
-                  </Text>
-                  <View style={{ ...styles.tlDot, backgroundColor: theme['c-primary'] }} />
-                  <View
-                    style={{
-                      ...styles.tlLine,
-                      backgroundColor:
-                        index === dayDetail.items.length - 1
-                          ? 'transparent'
-                          : theme['c-border-background'],
-                    }}
-                  />
-                </View>
-                <TouchableOpacity
-                  style={styles.tlBody}
-                  activeOpacity={0.6}
-                  onPress={() => {
-                    playItems(dayDetail.items, index, false)
-                  }}
-                >
-                  <Text size={14} numberOfLines={1}>
-                    {item.name || t('play_stats_unknown_song')}
-                  </Text>
-                  <View style={styles.tlMeta}>
+        {selectedDay != null ? (
+          <SectionCard
+            title={dayTitle}
+          >
+            {hasItems ? (
+              dayItems.map((item, index) => (
+                <View key={item.id} style={{ flexDirection: 'row', alignItems: 'stretch' }}>
+                  <View style={{ width: s(52), flexShrink: 0, alignItems: 'center', paddingTop: s(9) }}>
                     <Text
-                      size={11}
-                      color={theme['c-font-label']}
+                      size={12.5}
+                      color={c.fg3}
                       numberOfLines={1}
-                      style={styles.tlSinger}
+                      style={{ fontVariant: ['tabular-nums'] }}
                     >
-                      {item.singer || t('play_stats_unknown_artist')}
+                      {formatClock(item.playedAt)}
                     </Text>
-                    {item.quality ? (
-                      <Badge type={QUALITY_BADGE_TYPE[item.quality] ?? 'grey'}>
-                        {getQualityBadgeText(item.quality, t)}
-                      </Badge>
-                    ) : null}
-                    <Text size={11} color={theme['c-font-label']}>
-                      {formatDuration(item.playTime, units)}
-                    </Text>
+                    <View
+                      style={{
+                        width: s(6),
+                        height: s(6),
+                        borderRadius: s(3),
+                        marginTop: s(5),
+                        backgroundColor: c.accent,
+                      }}
+                    />
+                    <View
+                      style={{
+                        width: s(1),
+                        flex: 1,
+                        minHeight: s(22),
+                        marginTop: s(3),
+                        backgroundColor: index === dayItems.length - 1 ? 'transparent' : c.hair,
+                      }}
+                    />
                   </View>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.tlDelete}
-                  onPress={() => {
-                    handleDelete(item.id)
-                  }}
-                >
-                  <Icon name="trash-outline" size={14} color={theme['c-font-label']} />
-                </TouchableOpacity>
-              </View>
-            ))
-          ) : (
-            <EmptyTip text={t('play_stats_calendar_day_empty')} />
-          )}
-        </Card>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={item.name || t('play_stats_unknown_song')}
+                    onPress={() => {
+                      handlePlay(dayItems, index, false)
+                    }}
+                    style={({ pressed }) => ({
+                      flexGrow: 1,
+                      flexShrink: 1,
+                      flexBasis: 0,
+                      minWidth: 0,
+                      paddingVertical: s(8),
+                      paddingRight: s(6),
+                      borderRadius: s(8),
+                      backgroundColor: pressed ? c.press : 'transparent',
+                    })}
+                  >
+                    <Text size={14.5} color={c.fg} numberOfLines={1}>
+                      {item.name || t('play_stats_unknown_song')}
+                    </Text>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: s(6),
+                        marginTop: s(3),
+                        minWidth: 0,
+                      }}
+                    >
+                      <Text
+                        size={11.5}
+                        color={c.fg3}
+                        numberOfLines={1}
+                        style={{ maxWidth: s(118), flexShrink: 1 }}
+                      >
+                        {item.singer || t('play_stats_unknown_artist')}
+                      </Text>
+                      {item.source ? (
+                        <Text
+                          size={9}
+                          color={PLAYBACK_SOURCE_COLORS[item.source] ?? c.fg3}
+                          numberOfLines={1}
+                          style={{ marginRight: 5, fontWeight: '400', alignSelf: 'center' }}
+                        >
+                          {PLAYBACK_SOURCE_LABELS[item.source] ?? item.source.toUpperCase()}
+                        </Text>
+                      ) : null}
+                      <Text size={11.5} color={c.fg3} numberOfLines={1} style={{ flexShrink: 0 }}>
+                        {formatDuration(item.playTime, units)}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t('play_stats_calendar_delete')}
+                    onPress={() => {
+                      handleDelete(item)
+                    }}
+                    style={({ pressed }) => [
+                      {
+                        width: s(36),
+                        height: s(36),
+                        flexShrink: 0,
+                        marginTop: s(6),
+                        borderRadius: s(8),
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      },
+                      pressed && { backgroundColor: c.press },
+                    ]}
+                  >
+                    <Icon name="remove" rawSize={s(STATS.icon)} color={c.fg3} />
+                  </Pressable>
+                </View>
+              ))
+            ) : (
+              <EmptyTip text={t('play_stats_calendar_day_empty')} />
+            )}
+          </SectionCard>
+        ) : null}
       </ScrollView>
 
       <ConfirmAlert
@@ -319,103 +363,4 @@ export default memo(({ list, now }: Props) => {
       />
     </View>
   )
-})
-
-const styles = createStyle({
-  container: {
-    flex: 1,
-  },
-  scroll: {
-    flex: 1,
-  },
-  scrollContent: {},
-  monthNav: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  navBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  monthTitle: {
-    minWidth: 92,
-    textAlign: 'center',
-  },
-  weekRow: {
-    flexDirection: 'row',
-    marginTop: 10,
-  },
-  weekText: {
-    flex: 1,
-    textAlign: 'center',
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginTop: 4,
-  },
-  gridCell: {
-    width: `${100 / 7}%`,
-    alignItems: 'center',
-  },
-  summary: {
-    marginTop: 10,
-    textAlign: 'center',
-  },
-  summaryText: {
-    alignItems: 'flex-end',
-  },
-  actionRow: {
-    flexDirection: 'row',
-  },
-  actionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    marginLeft: 6,
-  },
-  actionText: {
-    marginLeft: 4,
-  },
-  tlRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  tlLeft: {
-    width: 52,
-    alignItems: 'center',
-    paddingTop: 8,
-  },
-  tlDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    marginTop: 4,
-  },
-  tlLine: {
-    width: 1,
-    flex: 1,
-    minHeight: 20,
-    marginTop: 2,
-  },
-  tlBody: {
-    flex: 1,
-    paddingVertical: 8,
-    paddingRight: 6,
-  },
-  tlMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 3,
-  },
-  tlSinger: {
-    maxWidth: 120,
-    marginRight: 6,
-  },
-  tlDelete: {
-    padding: 10,
-  },
 })

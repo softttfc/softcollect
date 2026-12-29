@@ -4,13 +4,8 @@ import SliderSettingItem from '@/components/setting/SliderSettingItem'
 
 const OPACITY_MIN = 0
 const OPACITY_MAX = 100
-// 2026-12-03: 默认 50%（磨砂感与可读性平衡，用户验收后从 90% 下调）。
-const OPACITY_DEFAULT = 50
+const OPACITY_DEFAULT = 70
 
-/**
- * Frosted-glass tint opacity of the search suggestion dropdown.
- * 100 = fully opaque popup (blur layer skipped), 0 = pure frosted glass with no tint.
- */
 export default memo(() => (
   <SliderSettingItem
     settingKey="theme.searchTipOpacity"

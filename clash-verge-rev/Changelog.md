@@ -23,12 +23,13 @@
      GitHub, so they never reach users. -->
 ## v2.6.1
 
-- **Mihomo 内核升级至 v1.19.35**
+- **Mihomo 内核升级至 v1.19.36**
 
 <details>
 <summary><strong> 🐞 修复问题 </strong></summary>
 
 - 修复扩展脚本计算的监听端口可能导致配置校验失败
+- 修复扩展脚本改变 DNS 策略优先级及 Hosts 配置顺序
 
 **🍎 macOS**
 

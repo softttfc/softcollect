@@ -1,10 +1,12 @@
 import React, { useImperativeHandle, forwardRef, useMemo, useRef, useState, type Ref } from 'react'
-import { View, ScrollView, TouchableHighlight } from 'react-native'
+import { StyleSheet, View, ScrollView, TouchableHighlight } from 'react-native'
 import { useWindowSize } from '@/utils/hooks'
+import useBottomInset from '@/hooks/useBottomInset'
 
 import Modal, { type ModalType } from './Modal'
 import AnimatedSlideUpPanel, { type AnimatedSlideUpPanelType } from './AnimatedSlideUpPanel'
-import MusicActionSheet from './MusicActionSheet'
+import MusicActionSheet, { estimateSheetHeight } from './MusicActionSheet'
+import { useAk } from '@/screens/Home/Views/Setting/prts/useAk'
 
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
@@ -42,7 +44,7 @@ const styles = createStyle({
   },
   menu: {
     position: 'absolute',
-    // borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'lightgray',
     borderRadius: 10,
     overflow: 'hidden',
@@ -148,7 +150,12 @@ const Menu = ({
 
   return (
     <View
-      style={{ ...styles.menu, ...menuStyle, backgroundColor: theme['c-popup-background'] }}
+      style={{
+        ...styles.menu,
+        ...menuStyle,
+        backgroundColor: theme['c-popup-background'],
+        borderColor: theme['c-border-background'],
+      }}
       onStartShouldSetResponder={() => true}
     >
       <ScrollView keyboardShouldPersistTaps={'always'}>
@@ -297,10 +304,10 @@ const Component = <M extends Menus>(
   const [position, setPosition] = useState<Position>({ w: 0, h: 0, x: 0, y: 0 })
   const [menuSize, setMenuSize] = useState<MenuSize>({})
   const windowSize = useWindowSize()
-  const isLandscape = windowSize.width > windowSize.height
+  const { s } = useAk()
   const maxSheetHeight = Math.floor(windowSize.height * 0.88)
-  const menuRows = Math.ceil(menus.length / (isLandscape ? 2 : 1))
-  const calculatedSheetHeight = 22 + 84 + 36 + menuRows * 52
+  const bottomInset = useBottomInset()
+  const calculatedSheetHeight = estimateSheetHeight(menus, s)
 
   const hide = () => {
     if (presentation === 'sheet') sheetRef.current?.setVisible(false)
@@ -324,9 +331,8 @@ const Component = <M extends Menus>(
       <AnimatedSlideUpPanel
         ref={sheetRef}
         onHide={onHide}
-        height={Math.min(calculatedSheetHeight, maxSheetHeight)}
+        height={Math.min(calculatedSheetHeight + bottomInset, maxSheetHeight)}
         inline
-        showBackdrop={false}
       >
         <MusicActionSheet
           menus={menus}

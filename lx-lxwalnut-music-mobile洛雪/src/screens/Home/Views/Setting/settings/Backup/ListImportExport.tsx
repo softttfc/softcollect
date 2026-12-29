@@ -18,8 +18,9 @@ interface SelectInfo {
 const initialSelection: LX.ConfigFile.BackupSelection = {
   lists: true,
   playStats: true,
-  downloadTasks: true,
+  downloadTasks: false,
   settings: true,
+  userApis: true,
   themes: true,
   images: true,
   cookies: false,
@@ -66,7 +67,9 @@ export default forwardRef<ListImportExportType, {}>((props, ref) => {
   const onConfirmPath = (path: string) => {
     const { action, selection } = selectInfoRef.current
     if (action === 'import') handleImportList([path], selection)
-    else handleExportList(path, selection)
+    else {
+      void handleExportList(path, selection)
+    }
   }
 
   const onConfirmMultiple = (paths: string[]) => {

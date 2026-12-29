@@ -10,6 +10,7 @@ import {
   tryUserDefinedSourceToggle,
   buildLyricInfo,
   isWyCloudMusic,
+  getAvailableQualityKeys,
 } from '@/core/music/utils'
 import { getMusicUrl } from '@/core/music'
 import { validateAudioUrl } from '@/core/music/urlValidator'
@@ -74,7 +75,7 @@ const tryLowerQuality = async (
 
   try {
     const preferredQuality = getPreferredQuality(currentMusicInfo.source)
-    const availableQualities = Object.keys(currentMusicInfo.meta._qualitys ?? {}) as LX.Quality[]
+    const availableQualities = getAvailableQualityKeys(currentMusicInfo)
     const sortedQualities = availableQualities
       .filter((q) => QUALITY_RANK.includes(q))
       .sort((a, b) => QUALITY_RANK.indexOf(a) - QUALITY_RANK.indexOf(b))
@@ -283,7 +284,7 @@ const tryToggleSource = async (
 
   try {
     setStatusText('尝试切换音源...')
-    const maxRetry = settingState.setting['player.toggleSourceMaxRetry'] ?? 5
+    const maxRetry = Math.min(settingState.setting['player.toggleSourceMaxRetry'] || 5, 5)
     console.log('PLAY_STRATEGY SWITCH_SOURCE event=start max_attempts=', maxRetry)
     const result = await tryUserDefinedSourceToggle({
       musicInfo: currentMusicInfo as LX.Music.MusicInfoOnline,

@@ -1,17 +1,16 @@
 import { memo, useCallback, useEffect, useMemo, useState, type ComponentType } from 'react'
-import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
-import { Icon } from '@/components/common/Icon'
-import { SvgIcon } from '@/components/common/SvgIcon'
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import Text from '@/components/common/Text'
+import { useSurface } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
-import { useTheme } from '@/store/theme/hook'
-import { useFontSize, useNavActiveId } from '@/store/common/hook'
+import { useNavActiveId } from '@/store/common/hook'
 import commonState from '@/store/common/state'
 import { setNavActiveId, setSettingDetailTitle } from '@/core/common'
 import { consumeSettingSolo, subscribeSettingSolo } from '@/core/settingSoloRequest'
 import { useWindowSize } from '@/utils/hooks'
 import { useBottomPlayerSafePadding } from '@/hooks/useBottomPlayerSafePadding'
-import { scaleSizeW, scaleSizeH, getIconSize, getPageScaleSoft } from '@/utils/pixelRatio'
+import useBottomInset from '@/hooks/useBottomInset'
+import { getIconSize, getPageScaleSoft, setSpText } from '@/utils/pixelRatio'
 import Basic from '../settings/Basic'
 import { PlayerStrategySettings, PlayerStyleSettings } from '../settings/Player'
 import PlayerLayoutSettings from '../settings/PlayerLayoutSettings'
@@ -23,8 +22,9 @@ import About from '../settings/About'
 import LyricDesktopGroup from '../settings/LyricDesktop/Group'
 
 import SourceTest from '../settings/SourceTest'
-import { SectionCard } from '../components/Section'
 import { EnterAnimProvider } from '../components/EnterAnim'
+import { SettingSectionCountProvider } from '../components/Section'
+import { useAk } from '../prts'
 
 type GroupId = 'play' | 'basic' | 'content' | 'lyric' | 'data' | 'about'
 
@@ -80,83 +80,101 @@ const GROUPS: SettingGroup[] = [
     components: [About],
   },
 ]
-const SVG_ICONS: Partial<Record<GroupId, string>> = {
-  play: 'setting-play',
-  basic: 'setting-basic',
-  data: 'setting-data',
-  about: 'setting-other',
-}
-const LARGE_SVG_ICONS: Partial<Record<GroupId, true>> = {
-  play: true,
-}
-
-const CARD_TARGET_WIDTH = 380
+const GROUP_ROW_HEIGHT = 82
+const INDEX_COL_WIDTH = 42
+const CARD_RADIUS = 10
 
 const SOLO_SECTIONS = {
   sourceTest: { components: [SourceTest], titleKey: 'setting_basic_source_test_title' },
 } as const
 
 const GroupRow = memo(
-  ({ group, scale, onPress }: { group: SettingGroup; scale: number; onPress: () => void }) => {
-    const theme = useTheme()
-    const fontSizeMultiplier = useFontSize()
-    const s = (size: number) => Math.round(size * scale)
-    const st = (size: number) => Math.round(size * scale * fontSizeMultiplier)
+  ({ group, index, onPress }: { group: SettingGroup; index: number; onPress: () => void }) => {
+    const { ak, s } = useAk()
+    const surface = useSurface()
+
     return (
-      <SectionCard contentStyle={styles.groupCard}>
-        <TouchableOpacity
-          style={[
-            styles.groupRow,
-            { minHeight: s(72), paddingHorizontal: s(20), paddingVertical: s(10) },
-          ]}
-          onPress={onPress}
-          activeOpacity={0.65}
-          accessibilityRole="button"
-          accessibilityLabel={group.title}
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={group.title}
+        style={({ pressed }) => ({
+          height: s(GROUP_ROW_HEIGHT),
+          borderRadius: s(CARD_RADIUS),
+          backgroundColor: surface.surface,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: surface.border,
+          flexDirection: 'row',
+          alignItems: 'center',
+          overflow: 'hidden',
+          marginBottom: s(10),
+          opacity: pressed ? 0.72 : 1,
+        })}
+      >
+        <Text
+          size={24}
+          color={ak.fg}
+          numberOfLines={1}
+          style={{
+            width: s(INDEX_COL_WIDTH),
+            marginLeft: s(16),
+            fontSize: setSpText(24),
+            fontFamily: 'monospace',
+            fontWeight: '700',
+            letterSpacing: s(24) * 0.1,
+          }}
         >
-          <View style={[styles.groupIcon, { width: s(28.6) }]}>
-            {SVG_ICONS[group.id] ? (
-              <SvgIcon
-                name={SVG_ICONS[group.id]!}
-                rawSize={LARGE_SVG_ICONS[group.id] ? s(28.6) : s(22)}
-                color={theme['c-font']}
-              />
-            ) : (
-              <Icon name={group.icon} rawSize={s(22)} color={theme['c-font']} />
-            )}
-          </View>
-          <View style={[styles.groupInfo, { gap: s(4), marginLeft: s(14), marginRight: s(10) }]}>
-            <Text size={16} weight="600" style={{ fontSize: st(16) }}>
+          {String(index + 1).padStart(2, '0')}
+        </Text>
+        <View
+          style={{
+            width: StyleSheet.hairlineWidth,
+            alignSelf: 'stretch',
+            backgroundColor: ak.borderSubtle,
+            marginVertical: s(12),
+          }}
+        />
+        <View style={{ flex: 1, minWidth: 0, paddingLeft: s(14) }}>
+          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: s(8) }}>
+            <Text
+              size={16}
+              color={ak.fg}
+              numberOfLines={1}
+              style={{ fontSize: setSpText(16), fontWeight: '700', flexShrink: 0 }}
+            >
               {group.title}
             </Text>
-            <Text
-              size={13}
-              color={theme['c-font-label']}
-              numberOfLines={1}
-              style={{ fontSize: st(13) }}
-            >
-              {group.description}
-            </Text>
           </View>
-          <Icon name="chevron-right" rawSize={s(17)} color={theme['c-font-label']} />
-        </TouchableOpacity>
-      </SectionCard>
+          <Text
+            size={12}
+            color={ak.fgSecondary}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            style={{ marginTop: s(6), fontSize: setSpText(12), lineHeight: s(15) }}
+          >
+            {group.description}
+          </Text>
+        </View>
+        <Text
+          size={14}
+          color={ak.fgSecondary}
+          style={{ marginLeft: s(10), marginRight: s(18), fontSize: setSpText(14) }}
+        >
+          ›
+        </Text>
+      </Pressable>
     )
   }
 )
 
 export default memo(() => {
-  const theme = useTheme()
+  const { ak, s } = useAk()
   const t = useI18n()
   const bottomSafePadding = useBottomPlayerSafePadding()
+  const bottomInset = useBottomInset()
+  const bottomPadding = Math.max(bottomSafePadding, s(16)) + bottomInset
   const { width } = useWindowSize()
-  const cardScale = getPageScaleSoft(width)
   const detailK = getPageScaleSoft(width)
-  const columns = useMemo(() => {
-    if (!width) return 1
-    return Math.min(Math.max(1, Math.floor((width - cardScale * 30) / CARD_TARGET_WIDTH)), 2)
-  }, [width, cardScale])
-  const s = useCallback((size: number) => Math.round(size * cardScale), [cardScale])
   const [groupId, setGroupId] = useState<GroupId | null>(null)
   const groups = useMemo(() => GROUPS, [])
   const group = useMemo(() => groups.find((item) => item.id === groupId) ?? null, [groupId, groups])
@@ -219,11 +237,15 @@ export default memo(() => {
     return () => global.app_event.off('openSettingGroup', handleOpenGroup)
   }, [openGroup])
   useEffect(() => {
+    if (!activeGroup) {
+      if (global.lx.settingDetailBackHandler === goBack) global.lx.settingDetailBackHandler = null
+      return
+    }
     global.lx.settingDetailBackHandler = goBack
     return () => {
       if (global.lx.settingDetailBackHandler === goBack) global.lx.settingDetailBackHandler = null
     }
-  }, [goBack])
+  }, [goBack, activeGroup])
 
   useEffect(() => {
     return () => setSettingDetailTitle(null)
@@ -239,21 +261,45 @@ export default memo(() => {
         pointerEvents={activeGroup ? 'none' : 'auto'}
         keyboardShouldPersistTaps="always"
         contentContainerStyle={[
-          styles.content,
-          { paddingHorizontal: s(15) },
-          columns > 1 && styles.contentHorizontal,
-          { paddingBottom: bottomSafePadding },
+          {
+            paddingTop: s(10),
+            paddingHorizontal: s(16),
+            paddingBottom: bottomPadding,
+          },
         ]}
       >
-        {}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: s(8), marginBottom: s(8) }}>
+          <Text
+            size={11.5}
+            color={ak.fgSecondary}
+            numberOfLines={1}
+            style={{
+              fontSize: setSpText(11.5),
+              fontWeight: '800',
+              letterSpacing: s(11.5) * 0.06,
+            }}
+          >
+            设置分组
+          </Text>
+          <View
+            style={{ flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: ak.borderSubtle }}
+          />
+          <Text
+            size={9}
+            color={ak.fgSubtle}
+            style={{
+              fontSize: setSpText(9),
+              fontFamily: 'monospace',
+              fontWeight: '700',
+              letterSpacing: s(9) * 0.14,
+            }}
+          >
+            {String(groups.length).padStart(2, '0')}
+          </Text>
+        </View>
         <EnterAnimProvider>
-          {groups.map((item) => (
-            <View
-              key={item.id}
-              style={[{ width: `${100 / columns}%` }, columns > 1 && { paddingHorizontal: s(5) }]}
-            >
-              <GroupRow group={item} scale={cardScale} onPress={() => openGroup(item.id)} />
-            </View>
+          {groups.map((item, index) => (
+            <GroupRow key={item.id} group={item} index={index} onPress={() => openGroup(item.id)} />
           ))}
         </EnterAnimProvider>
       </ScrollView>
@@ -264,18 +310,19 @@ export default memo(() => {
             contentContainerStyle={[
               styles.detailContent,
               {
-                paddingBottom: bottomSafePadding,
+                paddingTop: Math.round(15 * detailK),
                 paddingHorizontal: Math.round(15 * detailK),
-                paddingVertical: Math.round(15 * detailK),
+                paddingBottom: bottomPadding,
               },
             ]}
             style={{ backgroundColor: 'transparent' }}
           >
-            {}
             <EnterAnimProvider key={activeGroup.id}>
-              {activeGroup.components.map((Component, index) => (
-                <Component key={`${activeGroup.id}_${index}`} />
-              ))}
+              <SettingSectionCountProvider>
+                {activeGroup.components.map((Component, index) => (
+                  <Component key={`${activeGroup.id}_${index}`} />
+                ))}
+              </SettingSectionCountProvider>
             </EnterAnimProvider>
           </ScrollView>
         </View>
@@ -288,23 +335,9 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   visiblePage: { flex: 1 },
   hiddenPage: { flex: 1, opacity: 0 },
-  content: { paddingVertical: scaleSizeH(8) },
-  contentHorizontal: { flexDirection: 'row', flexWrap: 'wrap', alignContent: 'flex-start' },
 
   detailContent: {
     paddingHorizontal: getIconSize(15),
-    paddingVertical: getIconSize(15),
-  },
-  groupCard: { paddingHorizontal: 0, paddingVertical: 0 },
-  groupRow: { flexDirection: 'row', alignItems: 'center' },
-  groupIcon: { alignItems: 'center', justifyContent: 'center' },
-  groupInfo: { flex: 1 },
-  backRow: {
-    height: scaleSizeH(52),
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: scaleSizeW(15),
-    gap: scaleSizeW(8),
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingTop: getIconSize(15),
   },
 })

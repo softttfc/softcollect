@@ -1,3 +1,4 @@
+import { localizeZhTw } from '@/lang/zhTw'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { Keyboard, TouchableOpacity, View } from 'react-native'
 
@@ -18,8 +19,8 @@ import { handleImportScript } from '@/screens/Home/Views/Setting/settings/Basic/
 
 const HEADER_HEIGHT = 52
 const ROW_HEIGHT = 54
-const URL_ROW_HEIGHT = 58
 const INPUT_BOX_HEIGHT = 40
+const INPUT_BOX_MARGIN_TOP = 4
 const CONTENT_PADDING_BOTTOM = 16
 
 export interface PluginInstallSheetType {
@@ -147,16 +148,34 @@ export default forwardRef<PluginInstallSheetType, PluginInstallSheetProps>(
                 </TouchableOpacity>
               </>
             ) : (
-              <View style={styles.urlRow}>
-                <TouchableOpacity
-                  style={styles.urlBtn}
-                  activeOpacity={0.55}
-                  onPress={handleBackToSelect}
-                >
-                  <Text size={15} color={theme['c-font-label']}>
-                    取消
+              <>
+                <View style={styles.urlHeader}>
+                  <TouchableOpacity
+                    style={styles.headerBtn}
+                    activeOpacity={0.55}
+                    onPress={handleBackToSelect}
+                  >
+                    <Text size={15} color={theme['c-font-label']}>
+                      取消
+                    </Text>
+                  </TouchableOpacity>
+                  <Text size={16} color={theme['c-font']} style={styles.urlTitle}>
+                    安装插件
                   </Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.headerBtn, styles.headerBtnRight]}
+                    activeOpacity={0.55}
+                    disabled={busy}
+                    onPress={handleConfirm}
+                  >
+                    <Text
+                      size={15}
+                      color={busy ? theme['c-font-label'] : theme['c-primary-font-active']}
+                    >
+                      {busy ? '安装中…' : '确认'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
                 <View
                   style={[
                     styles.inputBox,
@@ -167,26 +186,13 @@ export default forwardRef<PluginInstallSheetType, PluginInstallSheetProps>(
                     ref={urlInputRef}
                     value={url}
                     onChangeText={setUrl}
-                    placeholder="输入插件URL"
+                    placeholder={localizeZhTw('输入插件URL')}
                     autoCapitalize="none"
                     autoCorrect={false}
                     keyboardType="url"
                   />
                 </View>
-                <TouchableOpacity
-                  style={[styles.urlBtn, styles.urlBtnRight]}
-                  activeOpacity={0.55}
-                  disabled={busy}
-                  onPress={handleConfirm}
-                >
-                  <Text
-                    size={15}
-                    color={busy ? theme['c-font-label'] : theme['c-primary-font-active']}
-                  >
-                    {busy ? '安装中…' : '确认'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
+              </>
             )}
           </View>
         </AnimatedSlideUpPanel>
@@ -213,22 +219,27 @@ const styles = createStyle({
     justifyContent: 'center',
     paddingHorizontal: 20,
   },
-  urlRow: {
-    height: URL_ROW_HEIGHT,
+  urlHeader: {
+    height: HEADER_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 8,
   },
-  urlBtn: {
-    minWidth: 56,
+  headerBtn: {
+    minWidth: 64,
     paddingHorizontal: 8,
     paddingVertical: 8,
   },
-  urlBtnRight: {
+  headerBtnRight: {
     alignItems: 'flex-end',
   },
-  inputBox: {
+  urlTitle: {
     flex: 1,
+    textAlign: 'center',
+  },
+  inputBox: {
+    marginHorizontal: 16,
+    marginTop: INPUT_BOX_MARGIN_TOP,
     height: INPUT_BOX_HEIGHT,
     borderRadius: 10,
     paddingHorizontal: 10,

@@ -26,6 +26,7 @@ export enum COMPONENT_IDS {
   comment = 'comment',
   ARTIST_DETAIL = 'ARTIST_DETAIL',
   ALBUM_DETAIL_SCREEN = 'ALBUM_DETAIL_SCREEN',
+  LOCAL_FAVORITES_DETAIL = 'LOCAL_FAVORITES_DETAIL',
   DOWNLOAD_MANAGER = 'DOWNLOAD_MANAGER',
   SIMILAR_SONGS_SCREEN = 'SIMILAR_SONGS_SCREEN',
   THEME_EDITOR = 'THEME_EDITOR',
@@ -179,6 +180,28 @@ export const SOURCE_BRAND_COLORS: Record<string, string> = {
   wy: '#C20C0C',
   mg: '#FF4D8D',
   bilibili: '#FB7299',
+}
+
+export const PLAYBACK_SOURCE_LABELS: Record<string, string> = {
+  wy: 'WY',
+  tx: 'TX',
+  kw: 'KW',
+  kg: 'KG',
+  mg: 'MG',
+  qs: 'QS',
+  bilibili: 'B站',
+  webdav: 'WebDAV',
+}
+
+export const PLAYBACK_SOURCE_COLORS: Record<string, string> = {
+  wy: '#e74c3c',
+  tx: '#fece00',
+  kw: '#2ecc71',
+  kg: '#25d1da',
+  mg: '#9b59b6',
+  qs: '#6EC1E4',
+  bilibili: '#00a1d6',
+  webdav: '#3498db',
 }
 
 export const DEFAULT_SETTING = {

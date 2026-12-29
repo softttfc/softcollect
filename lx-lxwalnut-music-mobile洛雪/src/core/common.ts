@@ -1,4 +1,4 @@
-import { InteractionManager } from 'react-native'
+import { Dimensions, InteractionManager } from 'react-native'
 import { hideDesktopLyric } from './desktopLyric'
 import { exitApp as utilExitApp, setStartupThemeMode } from '@/utils/nativeModules/utils'
 import { updateWidget } from '@/utils/nativeModules/musicWidget'
@@ -18,6 +18,7 @@ import { saveFontSize, saveViewPrevState } from '@/utils/data'
 import { hideDesktopLyricView } from '@/utils/nativeModules/lyricDesktop'
 import { log } from '@/utils/log'
 import {
+  devicePlayDetailProfileKeys, getPlayDetailProfileSettings,
   withActivePlayDetailProfileUpdate,
   withGlobalPlayDetailProfileUpdate,
 } from '@/core/playDetailProfile'
@@ -33,7 +34,7 @@ export const initSetting = async () => {
   return setting
 }
 
-export const updateSetting = (setting: Partial<LX.AppSetting>) => {
+export const updateSetting = (setting: Partial<LX.AppSetting>, origin?: 'webdav') => {
   if ('common.tx_cookie' in setting && !('common.tx_cookie_source' in setting)) {
     setting = { ...setting, 'common.tx_cookie_source': '' }
   }
@@ -45,11 +46,22 @@ export const updateSetting = (setting: Partial<LX.AppSetting>) => {
     setting = { ...setting, 'playDetail.bgTuneRev': BG_TUNE_REV }
   }
   const profiles = settingState.setting['playDetail.profiles']
+  if (origin === 'webdav' && (setting['playDetail.profiles'] || setting['playDetail.style.newUI'] !== undefined)) {
+    const { width, height } = Dimensions.get('window')
+    const { settings } = getPlayDetailProfileSettings(
+      setting['playDetail.style.newUI'] ?? settingState.setting['playDetail.style.newUI'],
+      width >= height, setting['playDetail.profiles'] ?? profiles,
+    )
+    // Project the synchronized profile without writing back to it or touching device-local controls.
+    setting = { ...Object.fromEntries(Object.entries(settings).filter(([key]) =>
+      !devicePlayDetailProfileKeys.has(key))), ...setting }
+  }
   settingActions.updateSetting(
-    withActivePlayDetailProfileUpdate(
+    origin === 'webdav' ? setting : withActivePlayDetailProfileUpdate(
       withGlobalPlayDetailProfileUpdate(setting, profiles),
       profiles
-    )
+    ),
+    origin,
   )
   const nextSetting = { ...settingState.setting, ...setting }
   const mode = nextSetting['common.isAutoTheme']

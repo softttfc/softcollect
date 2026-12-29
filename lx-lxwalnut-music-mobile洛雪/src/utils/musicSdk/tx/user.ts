@@ -28,7 +28,7 @@ import { postQQAuth } from './qqAuthRequest'
 import musicSearch from './musicSearch'
 import type { TxSearchFixInfo } from '@/utils/txSongMetaFix'
 import { rememberQQTrackId } from './qqTrackIdentity'
-import { parseQQDissPage } from './qqDiss'
+import { parseQQCount, parseQQDissPage } from './qqDiss'
 
 const TX_API_HOST = 'c.y.qq.com'
 /*
@@ -44,13 +44,16 @@ const SONG_COUNT_KEYS = [
   'music_num',
   'count',
 ] as const
-const pickSongCount = (source: any): number => {
+const readSongCount = (source: any) => {
+  let zero: number | undefined
   for (const key of SONG_COUNT_KEYS) {
-    const value = Number(source?.[key])
-    if (Number.isFinite(value) && value > 0) return value
+    const count = parseQQCount(source?.[key])
+    if (count === 0) zero = 0
+    else if (count !== undefined) return count
   }
-  return 0
+  return zero
 }
+const pickSongCount = (source: any): number => readSongCount(source) ?? 0
 const buildAuthComm = (
   cookie: string,
   base: Record<string, unknown> = {},
@@ -131,7 +134,7 @@ export default {
   async getUserInfo(
     cookie = captureQQSession().cookie,
     mode: 'profile' | 'renewed-key' | 'manual' = 'profile'
-  ): Promise<{ name: string; avatar: string; uin: string }> {
+  ): Promise<{ name: string; avatar: string; uin: string; verifiedAccountId?: string }> {
     const { kind, loginType, musicid, musickey, skey, identityConflict } = readQQCookie(cookie)
     if (!musicid || (!musickey && !skey) || (mode === 'manual' && identityConflict)) {
       if (mode === 'manual') throw new QQAuthenticationError()
@@ -192,7 +195,14 @@ export default {
       if (/^\d+$/.test(returnedId) && returnedId !== musicid && kind !== 'wechat') {
         throw new QQAuthenticationError()
       }
-      if ((!native || mode === 'manual') && !returnedId && !nickname)
+      // Other self-profile ID fields may use a different namespace. Only use one
+      // when the server explicitly returns the matching account ID.
+      const alternateId = ownInfo?.userId ?? ownInfo?.userid ?? ownInfo?.user_id
+      const verifiedId = returnedId || (
+        (typeof alternateId === 'string' || Number.isSafeInteger(alternateId)) &&
+        normalizeQQAccountId(String(alternateId).trim()) === musicid ? musicid : ''
+      )
+      if ((!native || mode === 'manual') && !verifiedId && !nickname)
         throw new Error('QQ音乐用户信息验证失败')
       if (native && mode === 'profile' && (!nickname || !avatar)) {
         try {
@@ -234,6 +244,7 @@ export default {
             ? `https://q1.qlogo.cn/g?b=qq&nk=${musicid}&s=640`
             : ''),
         uin: musicid,
+        ...(mode === 'manual' && verifiedId ? { verifiedAccountId: verifiedId } : {}),
       }
     }
 
@@ -769,7 +780,7 @@ export default {
 
       const data = body.req_0?.data || {}
       if (data.retCode != null && data.retCode !== 0) throw new Error('获取收藏歌曲失败')
-      const dissPage = parseQQDissPage(data, begin, pickSongCount(data.dirinfo) || undefined)
+      const dissPage = parseQQDissPage(data, begin, readSongCount(data.dirinfo))
       if (!dissPage) throw new Error('获取收藏歌曲失败')
       const { list: songs, total, hasMore } = dissPage
       for (const song of songs) rememberQQTrackId(song.songmid || song.mid, song.id)

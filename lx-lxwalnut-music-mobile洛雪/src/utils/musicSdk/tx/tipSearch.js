@@ -1,8 +1,5 @@
 import { httpFetch } from '../../request'
 
-// Search suggestions for QQ Music. Ported from Q-music (android) 0.4.43, which
-// in turn follows the LX Music smartbox endpoint. Endpoint verified reachable
-// 2026-12-02; returns `data.song.itemlist` with { name, singer } entries.
 export default {
   requestObj: null,
   tipSearch(str) {

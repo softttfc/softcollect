@@ -31,7 +31,6 @@ export const LOG_SOURCE = {
   XIAOAI: 'XIAOAI',
   AUDIOFX: 'AUDIOFX',
   PLUGIN: 'PLUGIN',
-  CAR: 'CAR',
   LOCAL: 'LOCAL',
   DOWNLOAD: 'DOWNLOAD',
   LYRIC: 'LYRIC',
@@ -87,7 +86,6 @@ const SOURCE_SETTING: Partial<Record<LogSource, string>> = {
   SEARCH: 'common.isEnableSearchLog',
   SYNC: 'common.isEnableSyncLog',
   PLUGIN: 'common.isEnablePluginLog',
-  CAR: 'common.isEnableCarLog',
 }
 
 export const devLog = (...args: unknown[]) => {
@@ -276,9 +274,7 @@ const emit = (type: LogType, source: LogSource, msgs: unknown[], fallbackTag = D
   if (!isTag && raw.startsWith('%c')) return
   const resolved = resolveHead(raw, source, isTag ? head.trim() : fallbackTag, !isTag)
   if (!isOptionalLogEnabled(resolved.source)) return
-  // 车机投屏诊断日志需要全量保留（含 env / reconcile / 尺寸同步等状态行），
-  // 不受通用 INFO 证据关键词过滤影响，否则关键的状态轨迹会被丢弃。
-  if (type === 'INFO' && resolved.source !== 'CAR' && !isEvidenceInfo(resolved.text)) return
+  if (type === 'INFO' && !isEvidenceInfo(resolved.text)) return
   append(type, `[${resolved.source}][${resolved.tag}]${resolved.text ? ' ' + resolved.text : ''}`)
 }
 
@@ -301,12 +297,11 @@ export const createLog = (source: LogSource, tag = DEFAULT_TAG): LogWriter => ({
 })
 
 export const log = createLog(LOG_SOURCE.APP)
-export const carLog = createLog(LOG_SOURCE.CAR, 'cast')
+export const txLog = createLog(LOG_SOURCE.ACCOUNT, 'tx')
 
 export const playerLog = createLog(LOG_SOURCE.PLAYER, 'player')
 export const preloadLog = createLog(LOG_SOURCE.PRELOAD, 'preload')
 export const searchLog = createLog(LOG_SOURCE.SEARCH, 'search')
-export const txLog = createLog(LOG_SOURCE.ACCOUNT, 'tx')
 
 export const crashLog = (...msgs: unknown[]) => {
   logTools.writeLog(

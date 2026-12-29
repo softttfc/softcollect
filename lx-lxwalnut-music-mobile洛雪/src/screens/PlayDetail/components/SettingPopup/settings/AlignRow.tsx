@@ -1,9 +1,6 @@
-import { useRef } from 'react'
-
-import { StyleSheet, TouchableOpacity, View } from 'react-native'
-
-import Text from '../PopupText'
-import Select, { type SelectType } from '@/screens/Home/Views/Setting/components/Select'
+import { memo, useMemo } from 'react'
+import AkSeg from '@/screens/Home/Views/Setting/prts/AkSeg'
+import Card from '../components/Card'
 
 interface Props {
   label: string
@@ -12,43 +9,13 @@ interface Props {
   onSelect: (id: string) => void
 }
 
-export default ({ label, options, activeId, onSelect }: Props) => {
-  const selectRef = useRef<SelectType>(null)
-
+export default memo(({ label, options, activeId, onSelect }: Props) => {
+  const segOptions = useMemo(() => options.map((o) => ({ id: o.id, label: o.label })), [options])
   return (
-    <View style={styles.container}>
-      <TouchableOpacity
-        activeOpacity={0.7}
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        onPress={() => selectRef.current?.show()}
-        style={styles.row}
-      >
-        <Text>{label}</Text>
-        <View pointerEvents="none">
-          <Select
-            ref={selectRef}
-            options={options}
-            activeId={activeId}
-            onSelect={onSelect}
-            minWidth={110}
-          />
-        </View>
-      </TouchableOpacity>
-    </View>
+    <Card
+      full
+      label={label}
+      right={<AkSeg size="sm" options={segOptions} activeId={activeId} onSelect={onSelect} />}
+    />
   )
-}
-
-const styles = StyleSheet.create({
-  container: {
-    width: '100%',
-    paddingTop: 5,
-    paddingBottom: 5,
-  },
-  row: {
-    minHeight: 36,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
 })

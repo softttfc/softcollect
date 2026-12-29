@@ -12,6 +12,7 @@ const emptySelection = (): LX.ConfigFile.BackupSelection => ({
   playStats: false,
   downloadTasks: false,
   settings: false,
+  userApis: false,
   themes: false,
   images: false,
   cookies: false,
@@ -126,6 +127,8 @@ export const mergeLocalBackupData = (target: BackupData, source: BackupData): Ba
   const selection = Object.fromEntries(
     keys.map((key) => [key, !!target.selection?.[key] || !!source.selection?.[key]])
   ) as unknown as LX.ConfigFile.BackupSelection
+  selection.userApis =
+    (target.selection?.userApis ?? !!target.userApis) || (source.selection?.userApis ?? !!source.userApis)
   return {
     ...target,
     ...source,

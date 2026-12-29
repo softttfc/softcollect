@@ -1,19 +1,15 @@
 import { memo, useCallback, useEffect, useRef } from 'react'
 import { Navigation } from 'react-native-navigation'
-import {
-  ScrollView,
-  StyleSheet,
-  TouchableOpacity,
-  TouchableWithoutFeedback,
-  View,
-} from 'react-native'
+import { Pressable, ScrollView, StyleSheet, TouchableWithoutFeedback, View } from 'react-native'
 
+import { PANEL_BACKDROP_COLOR } from '@/components/common/AnimatedSlideUpPanel'
 import AnimatedSlideUpPanel, {
   type AnimatedSlideUpPanelType,
 } from '@/components/common/AnimatedSlideUpPanel'
 import Image from '@/components/common/Image'
 import Text from '@/components/common/Text'
 import { SvgIcon } from '@/components/common/SvgIcon'
+import { SheetFrame, useSheetPalette } from '@/components/common/menu/sheetKit'
 import { useTheme } from '@/store/theme/hook'
 import { useWindowSize } from '@/utils/hooks'
 
@@ -45,6 +41,7 @@ const getArtistImage = (artist: Artist) =>
 const ArtistSelectorOverlay = memo(({ componentId, artists, onSelect, onCancel }: Props) => {
   const panelRef = useRef<AnimatedSlideUpPanelType>(null)
   const theme = useTheme()
+  const { s, palette } = useSheetPalette()
   const { height } = useWindowSize()
   const closedRef = useRef(false)
 
@@ -78,48 +75,59 @@ const ArtistSelectorOverlay = memo(({ componentId, artists, onSelect, onCancel }
         showBackdrop={false}
         onHide={() => close()}
       >
-        <View style={[styles.panel, { backgroundColor: theme['c-popup-background'] }]}>
-          <View style={[styles.header, { borderBottomColor: theme['c-border-background'] }]}>
-            <Text size={20} color={theme['c-font']}>
-              选择艺人
-            </Text>
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel="关闭艺人选择"
-              hitSlop={8}
-              onPress={() => close()}
+        <SheetFrame title="选择艺人" onDragClose={() => close()} fill>
+          <ScrollView
+            style={{ flex: 1 }}
+            keyboardShouldPersistTaps="always"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: s(14), paddingBottom: s(14) }}
+          >
+            <View
+              style={{
+                borderRadius: s(16),
+                backgroundColor: palette.card,
+                paddingVertical: s(4),
+                overflow: 'hidden',
+              }}
             >
-              <Text size={24} color={theme['c-font-label']}>
-                ×
-              </Text>
-            </TouchableOpacity>
-          </View>
-          <ScrollView keyboardShouldPersistTaps="always" showsVerticalScrollIndicator={false}>
-            {artists.map((artist) => {
-              const imageUrl = getArtistImage(artist)
-              return (
-                <TouchableOpacity
-                  key={String(artist.id)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`选择艺人 ${artist.name}`}
-                  onPress={() => close(artist)}
-                  style={[styles.item, { borderBottomColor: theme['c-border-background'] }]}
-                >
-                  {imageUrl ? (
-                    <Image url={imageUrl} style={styles.avatar} />
-                  ) : (
-                    <View style={[styles.avatar, styles.avatarPlaceholder]}>
-                      <SvgIcon name="artist" size={24} color={theme['c-font-label']} />
-                    </View>
-                  )}
-                  <Text size={17} color={theme['c-font']} style={styles.name}>
-                    {artist.name}
-                  </Text>
-                </TouchableOpacity>
-              )
-            })}
+              {artists.map((artist) => {
+                const imageUrl = getArtistImage(artist)
+                return (
+                  <Pressable
+                    key={String(artist.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`选择艺人 ${artist.name}`}
+                    onPress={() => close(artist)}
+                    style={({ pressed }) => ({
+                      height: s(60),
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: s(12),
+                      paddingHorizontal: s(16),
+                      backgroundColor: pressed ? palette.chip : 'transparent',
+                    })}
+                  >
+                    {imageUrl ? (
+                      <Image url={imageUrl} style={styles.avatar} />
+                    ) : (
+                      <View style={[styles.avatar, styles.avatarPlaceholder]}>
+                        <SvgIcon name="artist" size={22} color={theme['c-font-label']} />
+                      </View>
+                    )}
+                    <Text
+                      size={15}
+                      color={palette.fg}
+                      numberOfLines={1}
+                      style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, fontWeight: '500' }}
+                    >
+                      {artist.name}
+                    </Text>
+                  </Pressable>
+                )
+              })}
+            </View>
           </ScrollView>
-        </View>
+        </SheetFrame>
       </AnimatedSlideUpPanel>
     </View>
   )
@@ -129,42 +137,16 @@ ArtistSelectorOverlay.displayName = 'ArtistSelectorOverlay'
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  mask: { backgroundColor: 'rgba(0,0,0,0.5)' },
-  panel: {
-    flex: 1,
-    paddingBottom: 16,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
-    overflow: 'hidden',
-  },
-  header: {
-    minHeight: 64,
-    paddingHorizontal: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  item: {
-    minHeight: 68,
-    paddingHorizontal: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
+  mask: { backgroundColor: PANEL_BACKDROP_COLOR },
   avatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    marginRight: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
   },
   avatarPlaceholder: {
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(0, 0, 0, 0.08)',
-  },
-  name: {
-    flex: 1,
   },
 })
 

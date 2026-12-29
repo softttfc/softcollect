@@ -5,7 +5,9 @@ import { hasDislike } from '@/core/dislikeList'
 import { existsFile } from '@/utils/fs'
 import { useSettingValue } from '@/store/setting/hook'
 import { LIST_IDS } from '@/config/constant'
-import { showPlaybackIdentity } from '@/utils/music'
+import TrackDossierPanel, {
+  type TrackDossierPanelType,
+} from '@/screens/PlayDetail/components/TrackDossierPanel'
 
 export interface SelectInfo {
   musicInfo: LX.Music.MusicInfo
@@ -49,25 +51,23 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
   const t = useI18n()
   const [visible, setVisible] = useState(false)
   const menuRef = useRef<MenuType>(null)
+  const dossierRef = useRef<TrackDossierPanelType>(null)
   const [selectInfo, setSelectInfo] = useState<SelectInfo | null>(null)
   const [menus, setMenus] = useState<Menus>([])
 
   const menuPlayLater = useSettingValue('menu.playLater')
   const menuShare = useSettingValue('menu.share')
   const menuPlayMV = useSettingValue('menu.playMV')
-  const menuSongDetail = useSettingValue('menu.songDetail')
   const menuDislike = useSettingValue('menu.dislike')
-  const showPlaybackIdentitySetting = useSettingValue('debug.showPlaybackIdentity')
 
   const menuSetting = useMemo(
     () => ({
       playLater: menuPlayLater,
       share: menuShare,
       playMV: menuPlayMV,
-      songDetail: menuSongDetail,
       dislike: menuDislike,
     }),
-    [menuPlayLater, menuShare, menuPlayMV, menuSongDetail, menuDislike]
+    [menuPlayLater, menuShare, menuPlayMV, menuDislike]
   )
 
   useImperativeHandle(ref, () => ({
@@ -107,13 +107,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
       menu.push({ action: 'changePosition', label: t('change_position') })
       menu.push({ action: 'toggleSource', label: t('toggle_source') })
       if (menuSetting.share) menu.push({ action: 'copyName', label: t('copy_name') })
-      if (menuSetting.songDetail) {
-        menu.push({
-          action: 'musicSourceDetail',
-          disabled: musicInfo.source == 'local',
-          label: t('music_source_detail'),
-        })
-      }
+      menu.push({ action: 'trackDossier', label: t('track_detail') })
 
       if (musicInfo.source === 'wy') {
         menu.push({ action: 'artistDetail', label: t('artist_detail') })
@@ -143,8 +137,6 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
       if (menuSetting.dislike)
         menu.push({ action: 'dislike', disabled: hasDislike(musicInfo), label: t('dislike') })
       menu.push({ action: 'clearCache', label: t('clear_music_cache') })
-      if (showPlaybackIdentitySetting)
-        menu.push({ action: 'playbackIdentity', label: global.i18n.t('playback_identity') })
       menu.push({ action: 'remove', label: t('delete') })
 
       if (musicInfo.source == 'local') {
@@ -159,7 +151,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
     }
 
     void buildMenu()
-  }, [selectInfo, menuSetting, t, showPlaybackIdentitySetting])
+  }, [selectInfo, menuSetting, t])
 
   const handleMenuPress = ({ action }: (typeof menus)[number]) => {
     const info = selectInfo
@@ -207,8 +199,8 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
       case 'musicSourceDetail':
         props.onMusicSourceDetail(info)
         break
-      case 'playbackIdentity':
-        showPlaybackIdentity(info.musicInfo)
+      case 'trackDossier':
+        dossierRef.current?.show(info.musicInfo, info.index)
         break
       case 'remove':
         props.onRemove(info)
@@ -221,13 +213,18 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
     }
   }
 
-  return visible ? (
-    <Menu
-      ref={menuRef}
-      menus={menus}
-      onPress={handleMenuPress}
-      presentation="sheet"
-      musicInfo={selectInfo?.musicInfo}
-    />
-  ) : null
+  return (
+    <>
+      {visible ? (
+        <Menu
+          ref={menuRef}
+          menus={menus}
+          onPress={handleMenuPress}
+          presentation="sheet"
+          musicInfo={selectInfo?.musicInfo}
+        />
+      ) : null}
+      <TrackDossierPanel ref={dossierRef} />
+    </>
+  )
 })

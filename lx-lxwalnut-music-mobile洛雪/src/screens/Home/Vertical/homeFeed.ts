@@ -208,6 +208,20 @@ export const invalidate = (source?: FeedSource): void => {
 const KEY_PREFIX = 'v20__home_feed__'
 const SNAPSHOT_VERSION = 20
 
+const isKgSongMissingAlbum = (song: any): boolean =>
+  song?.source === 'kg' && !(song?.meta?.albumName || song?.albumName)
+
+const feedHasMissingKgAlbum = (feed: HomeFeedSnapshot): boolean => {
+  for (const card of feed.featureCards) {
+    if (card.songs?.some(isKgSongMissingAlbum)) return true
+  }
+  return (
+    feed.newSongs.some(isKgSongMissingAlbum) ||
+    feed.homeRecommendSongs.some(isKgSongMissingAlbum) ||
+    feed.kugouRecommendSongs.some(isKgSongMissingAlbum)
+  )
+}
+
 type StoredSnapshot = HomeFeedSnapshot & { v: number }
 
 const feedFromStored = (
@@ -224,6 +238,7 @@ const feedFromStored = (
   if (source === 'tx' || (hasDaily(source) && feed.dailyDay !== currentDay())) {
     feed.featureCards = feed.featureCards.filter((card) => !isDailyCard(card))
   }
+  if (feedHasMissingKgAlbum(feed)) return null
   return hasContent(feed) ? feed : null
 }
 
@@ -650,12 +665,14 @@ const fetchFeatureCards = async (
   const cards: FeatureCard[] = []
 
   if (source === 'tx') {
-    const [, guess, radar, newSong] = await Promise.all([
-      settle(
-        'tx 每日推荐',
-        () => preloadDailyRecommendation('tx', { force: forceDaily }),
-        undefined
-      ),
+    const [daily, guess, radar, newSong] = await Promise.all([
+      cookie
+        ? settle(
+            'tx 每日推荐 30 首',
+            async () => ((await txDailyRec.getDailyRecommend())?.list ?? []) as OnlineSong[],
+            [] as OnlineSong[]
+          )
+        : Promise.resolve([] as OnlineSong[]),
       settle(
         'tx 猜你喜欢',
         async () => (await txDailyRec.getGuessRecommend()).list ?? [],
@@ -698,6 +715,7 @@ const fetchFeatureCards = async (
         streamContext,
       })
     }
+    push('每日推荐', daily, FEATURE_CARD_BG.daily)
     push('猜你喜欢', guess, FEATURE_CARD_BG.txGuess, 'guess')
     push('雷达推荐', radar, FEATURE_CARD_BG.txRadar, 'radar')
     // 2026-11-05 user: QQ "recommend new songs" also became a stream (one tap -> queue + load-more)

@@ -1,6 +1,4 @@
-# ------------------------------------------------------------------
 # OS / editor noise
-# ------------------------------------------------------------------
 .DS_Store
 Thumbs.db
 desktop.ini
@@ -9,9 +7,7 @@ desktop.ini
 .idea/
 *.iml
 
-# ------------------------------------------------------------------
 # Node / JS toolchain
-# ------------------------------------------------------------------
 node_modules/
 .npm/
 .yarn/
@@ -20,9 +16,7 @@ npm-debug.log*
 yarn-error.log*
 yarn-debug.log*
 
-# ------------------------------------------------------------------
 # Native build output
-# ------------------------------------------------------------------
 build/
 .gradle/
 .cxx/
@@ -30,24 +24,17 @@ buck-out/
 .buckd/
 *.hprof
 
-# ------------------------------------------------------------------
 # React Native bundle artifacts
-# ------------------------------------------------------------------
 *.jsbundle
 /index.android.bundle
 /res/
-# `npm run bundle-android` writes into android assets; never commit that output.
 android/app/src/main/assets/*.bundle
 android/app/src/main/assets/index.android.*
-
-# Images dumped into drawable-* by `react-native bundle --assets-dest`
 android/app/src/main/res/drawable-*/node_modules_*
 android/app/src/main/res/drawable-*/src_*
 android/app/src/main/res/drawable-*/publish_*
 
-# ------------------------------------------------------------------
 # Local config, signing keys, secrets
-# ------------------------------------------------------------------
 local.properties
 keystore.properties
 gradle-local.properties
@@ -62,73 +49,63 @@ android/gradle-local.properties
 *.p12
 *.pem
 
-# ------------------------------------------------------------------
 # Packaging output
-# ------------------------------------------------------------------
 *.zip
 *.apk
 *.aab
 *.ipa
 *.exe
 
-# ------------------------------------------------------------------
-# Logs, crash dumps, adb / reverse-engineering dumps
-# ------------------------------------------------------------------
+# Logs and crash dumps
 *.log
 hs_err_pid*.log
 replay_pid*.log
-tsc_out.txt
-/regression-check.js
-/regression-check-assets/
-/current*.xml
-/window.xml
-/detail-result.xml
-/home-after-back.xml
-/play-detail*.xml
-/le-*.json
-/mcp-tools.json
-/NUL
 
-# ------------------------------------------------------------------
-# Local backups, scratch dirs, tmp files
-# ------------------------------------------------------------------
+# Local backups and temporary files
 *.bak
 *.orig
 *.rej
 /.tmp*/
 /.tmp*.bundle
-/.*backup*/
-/backup-*/
-/.dock-backup*/
-/.omp-backups/
-/.omp-metro-index.bundle
-/.omp-verify-workers/
+/*backup*/
+/tmp-*
+/scripts/tmp-*
+/*.tmp
 
-# ------------------------------------------------------------------
-# Third-party music source plugins (never redistribute)
-# ------------------------------------------------------------------
+# AI agent directories
+/.agnes/
+/.mimocode/
+/.codegraph/
+/.claude/
+/.cursor/
+/.codebuddy/
+/.workbuddy*/
+/.trae/
+/.agents/
+
+# Local-only notes and files
+/doc/
+/docs/
+/AGENTS.md
+/build.bat
+/scripts/android/
+/proto/
+
+# Third-party music source plugins
 /lx-yuningxi-pro*.js
 
-# ------------------------------------------------------------------
-# Nested reference repos cloned inside this repo
-# ------------------------------------------------------------------
+# Nested reference repos
 /bili-music/
 
-# ------------------------------------------------------------------
 # Ruby / CocoaPods
-# ------------------------------------------------------------------
 /ios/Pods/
 /vendor/bundle/
 .bundle/
 
-# ------------------------------------------------------------------
 # Coverage
-# ------------------------------------------------------------------
 /coverage
 
-# ------------------------------------------------------------------
-# Publish assets: whitelist only what the app / release flow needs
-# ------------------------------------------------------------------
+# Publish assets: whitelist
 publish/*
 !publish/announcement.json
 !publish/version.json
@@ -139,32 +116,21 @@ publish/*
 !publish/images/
 !publish/images/**
 
-# ------------------------------------------------------------------
-# Local knowledge-graph output (rebuild with `graphify update .`)
-# ------------------------------------------------------------------
+# Local knowledge-graph output
 graphify-out/
 
-# ------------------------------------------------------------------
-# Temporary working copies
-# ------------------------------------------------------------------
-/lx-x.zip
-/lx-lxwalnut-music-mobile.zip
-Walnut.jks
-android/app/Walnut.jks
+# Local preview and temporary artifacts
+/preview/
+/crop_*.png
+/.tmp*.js
+# Local-only dev notes / tool dumps
+/lx-x开发文档.md
+/mcp-tools.json
 
-# ------------------------------------------------------------------
-# Personal / local-only files: kept on disk, never published
-# (only files absent from the upstream repository)
-# ------------------------------------------------------------------
-/build.bat
-/scripts/android/
-/proto/
-
-# ------------------------------------------------------------------
-# Throwaway scripts and scratch output produced while refactoring
-# ------------------------------------------------------------------
-/tmp-*
-/scripts/tmp-*
-/*.tmp
-*.orig
-*.rej
+# Local editor / formatting configs
+/.editorconfig
+/.prettierrc.js
+/.prettierignore
+/.ncurc.js
+/.vscode/
+/app.json

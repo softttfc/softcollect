@@ -26,6 +26,24 @@ jobs:
       - name: 引擎启动故障分类测试
         run: node scripts/engine-client-test.js
 
+      - name: 存储安全测试（library.json 损坏隔离/快照轮转）
+        run: node scripts/store-safety-test.js
+
+      - name: 桌面歌词 V2 纯逻辑测试
+        run: node scripts/lyrics-v2-test.js
+
+      - name: 外观分享包 (.annietheme) 纯逻辑与 IPC 测试
+        run: node scripts/theme-pack-test.js
+
+      - name: 全局快捷键自定义纯逻辑测试
+        run: node scripts/global-hotkeys-test.js
+
+      - name: A/B 对比与 ABX 盲听纯逻辑测试
+        run: node scripts/abx-logic-test.js
+
+      - name: 诊断包扩展与快照恢复测试
+        run: node scripts/p1-diag-snapshot-test.js
+
       - name: README 说明书章节同步检查
         run: node scripts/gen-readme-help.js --check
 

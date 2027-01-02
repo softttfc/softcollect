@@ -1,7 +1,8 @@
 # 安妮播放器 · AI 协作规范（AGENTS.md）
 
 > 本文档面向任何接入本项目的大模型/AI 编码助手。读完本文件即可按项目既定规范开发与发版。
-> 项目名：章鱼科技：安妮播放器（Annie Player，融合版）。仓库：Zhou1019-1/AnniePlayer-LXversion。
+> 项目名：章鱼科技：安妮播放器（Annie Player，融合版）。Windows 仓库：Zhou1019-1/AnniePlayer-LXversion-Windows。
+> 本机五个平台工作区的目录关系、2026-12-12 整理记录和工作留痕要求见本机 `WORKSPACE.md`（本机工作区文件，不入库，若无则忽略）；寻找文件或跨平台协作前必须先读。
 
 ## 一、项目架构速览
 

@@ -1,0 +1,99 @@
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; background: transparent; user-select: none;
+  font-family: "Microsoft YaHei UI", "Segoe UI Variable", "Segoe UI", sans-serif; }
+.overlay { --accent: #ffd23f; --fs: 35px; --bg-alpha: 0; --unplayed: rgba(232,234,240,.65); --translation-color: rgba(232,234,240,.65);
+  --stroke-color: #080a10; --stroke-width: 1px; --shadow-color: #000; --shadow-blur: 6px; --glow-color: #ffd23f;
+  --font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; --font-weight: 600; --letter-spacing: .02em; --line-gap: 8px; --text-alpha: 1;
+  position: relative; width: 100%; height: 100%; overflow: hidden; color: #f1f5ff; border: 1px solid transparent; border-radius: 18px;
+  background: transparent; }
+/* While unlocked, show a clear editable frame + faint tint so the resize edges are discoverable. Locked = clean transparent lyrics. */
+.overlay.edit-frame { border: 2px solid transparent; box-shadow: none; }
+/* v0.1.31: the surface lives inside the fade wrapper so text, extras, stroke, shadow, glow and card fade together. */
+.lyric-fade { position: absolute; inset: 0; opacity: var(--fade, 1); transition: opacity 150ms ease; will-change: opacity; pointer-events: none; }
+.lyric-backdrop { position: absolute; inset: -1px; border: 1px solid transparent; border-radius: 18px; pointer-events: none;
+  background: rgba(9, 14, 27, var(--surface-tint, 0)); }
+.overlay.edit-frame .lyric-backdrop { inset: -2px; border: 2px solid rgba(255,255,255,.46);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.62), 0 10px 28px rgba(0,0,0,.26), inset 0 0 0 1px rgba(255,255,255,.055); }
+.overlay.has-card:not(.edit-frame) .lyric-backdrop { border-color: rgba(255,255,255,.14);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.04), 0 12px 36px rgba(0,0,0,.24); }
+.overlay.is-locked .control-row { display: none; }
+/* Edge band wins over the control bar: same predicate drives cursor + resize. */
+/* Only descendants inherit the overlay's inline resize cursor; the overlay itself must keep it
+ * (`.overlay.is-edge, .overlay.is-edge *` also matched the overlay and overrode its inline cursor
+ * with `inherit`, which made every edge show the default arrow while resizing still worked). */
+.overlay.is-edge * { cursor: inherit !important; }
+.overlay.is-edge .control-row { pointer-events: none !important; }
+.overlay.status-hidden .lyric-area { visibility: hidden; }
+.control-row { position: absolute; top: 0; left: 0; right: 0; height: 44px; z-index: 10; display: flex; align-items: center; justify-content: center; gap: 3px;
+  padding: 0 10px; visibility: hidden; pointer-events: none; white-space: nowrap; background: rgba(9, 15, 28, .91);
+  border-bottom: 1px solid rgba(255,255,255,.17); border-radius: 16px 16px 0 0; box-shadow: 0 4px 14px rgba(0,0,0,.24); }
+.overlay.controls-on:not(.is-locked) .control-row { visibility: visible; pointer-events: auto; }
+.bar-space { flex: 1 1 20px; height: 30px; min-width: 10px; cursor: move; }
+.control-row button { flex: none; height: 28px; padding: 0 11px; border-radius: 8px; border: 1px solid rgba(255,255,255,.12);
+  background: rgba(16, 24, 41, .80); color: #edf2ff; font: 600 12px/1 var(--font-family); cursor: pointer; }
+.control-row button:hover { border-color: rgba(255,213,106,.7); color: var(--accent); background: rgba(28,37,58,.96); }
+.control-row button.is-on { color: var(--accent); border-color: rgba(255,213,106,.55); }
+@media (max-width: 360px) {
+  .control-row { gap: 1px; padding: 0 4px; }
+  .control-row button { padding: 0 5px; font-size: 11px; }
+  .bar-space { min-width: 2px; }
+}
+@media (max-width: 230px) {
+  .control-row { gap: 0; padding: 0 2px; }
+  .control-row button { padding: 0 2px; font-size: 10px; border-radius: 6px; }
+  .bar-space { min-width: 1px; }
+}
+@media (max-height: 125px) {
+  .control-row { align-items: flex-start; padding-top: 2px; }
+  .control-row button { height: min(20px, calc(30vh - 4px)); font-size: 10px; border-radius: 6px; }
+  .bar-space { height: min(20px, calc(30vh - 4px)); min-width: 1px; }
+}
+/* v0.1.28: the lyrics use the whole window height; the control bar is an overlay that only appears on hover. */
+.lyric-area { position: absolute; top: 0; left: 0; right: 0; bottom: 0; padding: 0; display: flex; align-items: center; opacity: var(--text-alpha); }
+.lyric-area.is-status .lyr-view { display: none; }
+.lyr-view, .bl-view { width: 100%; height: 100%; position: relative; }
+.status { width: 100%; text-align: center; font: 600 calc(var(--fs) * .94)/1.35 var(--font-family); color: rgba(232,236,248,.72);
+  text-shadow: 0 2px var(--shadow-blur) var(--shadow-color); letter-spacing: .04em; }
+.status[hidden] { display: none; }
+.bl-classic { height: 100%; display: flex; flex-direction: column; justify-content: center; gap: var(--line-gap); transform-origin: center center; will-change: transform; }
+.bl-slot { display: flex; align-items: center; min-height: 0; max-width: 100%; overflow: hidden; }
+.bl-slot-top { justify-content: flex-start; }
+.bl-slot-bottom { justify-content: flex-end; }
+.bl-line { display: inline-flex; flex-direction: column; max-width: 100%; opacity: .62; transform-origin: left center;
+  transition: font-size .20s cubic-bezier(.2,.75,.2,1), opacity .20s ease; }
+.overlay.is-resizing .bl-line { transition: none; }
+.bl-main { display: block; white-space: nowrap; overflow: hidden; max-width: 100%; line-height: 1.12; letter-spacing: var(--letter-spacing); }
+.bl-mode-classic .bl-line { font-size: calc(var(--fs) * .94); }
+.bl-mode-classic .bl-line.is-next { opacity: .56; }
+.bl-mode-classic .bl-line.is-active { font-size: var(--fs); opacity: 1; }
+.bl-mode-classic .bl-line.is-past { opacity: .38; }
+.bl-word { position: relative; display: inline-block; white-space: pre; }
+.bl-word-base { color: var(--unplayed); font-weight: var(--font-weight); -webkit-text-stroke: var(--stroke-width) var(--stroke-color); paint-order: stroke fill;
+  text-shadow: 0 2px var(--shadow-blur) var(--shadow-color); }
+.bl-word-fill { position: absolute; inset: 0; white-space: pre; pointer-events: none; color: transparent; font-weight: var(--font-weight);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; clip-path: inset(0 100% 0 0); }
+.overlay.has-glow .bl-line.is-active .bl-word-fill { filter: drop-shadow(0 0 5px var(--glow-color)); }
+.bl-line.is-past .bl-word-fill { clip-path: inset(0 0 0 0); }
+.bl-mode-classic .bl-line:not(.is-active) .bl-extra,
+.bl-mode-classic .bl-line:not(.is-active) .bl-inline-extra { display: none; }
+.bl-inline-extra { display: inline-block; vertical-align: baseline; margin-left: .48em; font-size: calc(1em * var(--inline-scale, .62)); line-height: inherit; letter-spacing: .012em; font-weight: 500; color: var(--translation-color); text-shadow: 0 1px var(--shadow-blur) var(--shadow-color); }
+.bl-inline-extra + .bl-inline-extra { margin-left: .34em; opacity: .92; }
+.bl-inline-romaji { font-size: calc(1em * var(--inline-scale, .62) * .88); }
+.bl-extra { margin-top: .08em; font-size: .62em; line-height: 1.15; letter-spacing: .012em; font-weight: 500; color: var(--translation-color);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; text-shadow: 0 1px var(--shadow-blur) var(--shadow-color); }
+.bl-line.is-active .bl-extra { color: var(--translation-color); }
+.bl-romaji { font-size: .54em; opacity: .78; }
+.bl-mode-multi { height: 100%; overflow: hidden; }
+.bl-multi-viewport { height: 100%; overflow: hidden; position: relative;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 6%, #000 94%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0%, #000 6%, #000 94%, transparent 100%); }
+.bl-multi-track { display: flex; flex-direction: column; align-items: center; gap: var(--line-gap); padding: 0 18px; will-change: transform; transition: transform .50s cubic-bezier(.2,.76,.2,1); }
+.bl-multi-spacer { flex: 0 0 34px; height: 34px; }
+.bl-multi-track .bl-line { font-size: calc(var(--fs) * .66); align-items: center; text-align: center; opacity: .28; transform: scale(.95);
+  transition: opacity .25s ease, transform .32s cubic-bezier(.2,.8,.2,1); padding: 2px 12px; border-radius: 10px; }
+.bl-multi-track .bl-line.is-next { opacity: .50; }
+.bl-multi-track .bl-line.is-past { opacity: .22; }
+.bl-multi-track .bl-line.is-active { opacity: 1; transform: scale(1.04); }
+.bl-mode-single { display: flex; align-items: center; justify-content: center; }
+.bl-single-slot { width: 100%; display: flex; align-items: center; justify-content: center; text-align: center; overflow: hidden; }
+.bl-mode-single .bl-line { font-size: var(--fs); opacity: 1; align-items: center; text-align: center; }
+.bl-mode-single .bl-line:not(.is-active) { opacity: .42; }

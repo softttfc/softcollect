@@ -60,7 +60,17 @@ fs.writeFileSync(manualPath, manual);
 // docx 版（pandoc 可用时同步生成；缺失则静默跳过，不阻塞流程）
 try {
   const { execFileSync } = require('child_process');
-  execFileSync('pandoc', [manualPath, '-o', path.join(root, '《章鱼科技：安妮播放器全功能说明书》.docx'), '--from', 'gfm', '--toc', '--toc-depth=2', '-M', 'lang=zh-CN'], { stdio: 'ignore' });
-  console.log('[gen-readme-help] docx 已同步（pandoc）');
+  const docxPath = path.join(root, '《章鱼科技：安妮播放器全功能说明书》.docx');
+  // 直接生成可见的可点击章节目录，避免 pandoc 原生 TOC 域在未更新时显示空白。
+  let docxManual = manual;
+  const toc = ['## 目录', ''];
+  HELP.forEach((sec, i) => {
+    const id = 'help-chapter-' + (i + 1);
+    docxManual = docxManual.replace('### ' + sec.t, '### ' + sec.t + ' {#' + id + '}');
+    toc.push((i + 1) + '. [' + sec.t + '](#' + id + ')');
+  });
+  docxManual = docxManual.replace('## 全功能说明书', toc.join('\n') + '\n\n---\n\n## 全功能说明书');
+  execFileSync('pandoc', ['-', '-o', docxPath, '--from', 'markdown', '-M', 'lang=zh-CN'], { input: docxManual, stdio: ['pipe', 'ignore', 'ignore'] });
+  console.log('[gen-readme-help] docx 已同步（pandoc，含可见目录）');
 } catch { console.log('[gen-readme-help] pandoc 不可用，跳过 docx（md 已更新）'); }
 console.log('[gen-readme-help] README + 离线说明书 已更新（' + HELP.length + ' 章 / ' + HELP.reduce((n, s) => n + s.items.length, 0) + ' 条）');

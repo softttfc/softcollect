@@ -1,0 +1,39 @@
+{
+ "schema": 1,
+ "name": "聚合音源（LXSourceForge 合并版）",
+ "version": "1.8.0-lite",
+ "updatedAt": "2027-01-02T10:41:31+08:00",
+ "file": "merged-source-latest.js",
+ "url": "https://raw.githubusercontent.com/pojianhuaidao/LX-yinyuan-jianyanqi/main/LXSourceForge/merged-source-latest.js|https://cdn.jsdelivr.net/gh/pojianhuaidao/LX-yinyuan-jianyanqi@main/LXSourceForge/merged-source-latest.js",
+ "versionedUrl": "https://raw.githubusercontent.com/pojianhuaidao/LX-yinyuan-jianyanqi/main/LXSourceForge/merged-source-v1.8.0-lite.js",
+ "releaseUrl": "https://github.com/pojianhuaidao/LX-yinyuan-jianyanqi/releases/download/v1.8.0-lite/merged-source-v1.8.0-lite.js",
+ "sha256": "dc279a8bb949cd3f93663a122b2497a93647a2c85171a8c6a9a6076cade70553",
+ "size": 976657,
+ "platforms": [
+  "wy",
+  "tx",
+  "kw",
+  "kg",
+  "mg",
+  "qs",
+  "joox",
+  "local"
+ ],
+ "qualityTiers": [
+  "128k",
+  "320k",
+  "flac"
+ ],
+ "losslessGate": {
+  "enabled": true,
+  "sources": [
+   "kg",
+   "kw"
+  ]
+ },
+ "notes": "v1.8.0-lite：A系聚合 + 墨澜 v2.5.1 去重择优，8 平台；补齐上游 v1.6.4 酷我溯音通道（kw/flac 实测 55.4MB 真 fLaC）；无损档容器门禁覆盖 kg/kw 并补浏览器 UA（裸 Range 探测被 CDN 403 会导致门禁失效）；全通道去更新，加载期请求 0",
+ "updatePolicy": {
+  "type": "version-in-script",
+  "howTo": "洛雪音乐助手中订阅本清单 url 指向的脚本地址；脚本内 @version 递增即触发客户端更新提示，无需更换订阅地址"
+ }
+}

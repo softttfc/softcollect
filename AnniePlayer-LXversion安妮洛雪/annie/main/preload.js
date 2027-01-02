@@ -13,11 +13,17 @@ contextBridge.exposeInMainWorld('mine', {
   // V3.5.8：全局快捷键 / 播放状态上报（任务栏缩略图）
   hotkeysGet: () => ipcRenderer.invoke('hotkeys:get'),
   hotkeysSetEnabled: (on) => ipcRenderer.invoke('hotkeys:setEnabled', on),
+  hotkeysGetState: () => ipcRenderer.invoke('hotkeys:getState'),
+  hotkeysSetBinding: (action, slot, acc) => ipcRenderer.invoke('hotkeys:setBinding', { action, slot, acc }),
+  hotkeysReset: () => ipcRenderer.invoke('hotkeys:reset'),
+  abxPickAudio: () => ipcRenderer.invoke('abx:pickAudio'),
   playState: (s) => ipcRenderer.send('player:state', s),
   playerProgress: (p) => ipcRenderer.send('player:progress', p), // V3.5.18：任务栏进度条
   smtcUpdate: (o) => ipcRenderer.send('smtc:update', o), // V4.4.7：系统媒体会话（SMTC）元数据
   winDragBy: (d) => ipcRenderer.send('win:dragBy', d), // V4.4.7：手动拖窗口（顶栏胶囊长按）
   onSmtcButton: (cb) => ipcRenderer.on('smtc:button', (_e, t2) => cb(t2)), // 媒体键 / 浮层按钮
+  // V5.2：鼠标侧键（XButton1/2）在 Windows 上走 app-command 主进程事件 → 转发给渲染层导航
+  onNavCmd: (cb) => ipcRenderer.on('annie:nav', (_e, dir) => cb(dir)),
 
   // 曲库
   pickFolder: () => ipcRenderer.invoke('lib:pickFolder'),
@@ -276,6 +282,23 @@ contextBridge.exposeInMainWorld('mine', {
     ipcRenderer.on('dlyrics:closed', listener);
     return () => ipcRenderer.removeListener('dlyrics:closed', listener);
   },
+  // Lyric V2 test integration
+  lyricsV2State: () => ipcRenderer.invoke('lyrics-v2:get-state'),
+  lyricsV2Command: (cmd, payload) => ipcRenderer.invoke('lyrics-v2:command', { cmd, payload: payload || {} }),
+  lyricsV2GetPresets: () => ipcRenderer.invoke('lyrics-v2:get-presets'),
+  themePackExport: (payload) => ipcRenderer.invoke('themePack:export', payload || {}),
+  themePackImport: () => ipcRenderer.invoke('themePack:import'),
+  lyricsV2Perf: () => ipcRenderer.invoke('lyrics-v2:perf'),
+  onLyricsV2State: (cb) => {
+    const listener = (_e, s) => cb(s);
+    ipcRenderer.on('lyrics-v2:state', listener);
+    return () => ipcRenderer.removeListener('lyrics-v2:state', listener);
+  },
+  onLyricsV2OpenSettings: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('lyrics-v2:open-settings', listener);
+    return () => ipcRenderer.removeListener('lyrics-v2:open-settings', listener);
+  },
   dropExpand: (paths) => ipcRenderer.invoke('drop:expand', paths),
   dropClassify: (paths) => ipcRenderer.invoke('drop:classify', paths),
   getPathForFile: (file) => webUtils.getPathForFile(file),
@@ -312,6 +335,10 @@ contextBridge.exposeInMainWorld('mine', {
   backupRootCheck: (opts) => ipcRenderer.invoke('backup:rootCheck', opts), // Slice C：roots 可达性 + 映射预估
   backupRematch: () => ipcRenderer.invoke('backup:rematch'),           // Slice C：重启后二次匹配
   relaunchApp: () => ipcRenderer.invoke('app:relaunch'),
+  // P1-3：本地自动快照列表 / 立即备份 / 恢复指定快照（恢复后自动重启）
+  snapshotsList: () => ipcRenderer.invoke('snapshots:list'),
+  snapshotsBackupNow: () => ipcRenderer.invoke('snapshots:backupNow'),
+  snapshotsRestore: (name) => ipcRenderer.invoke('snapshots:restore', name),
 
   // V4.4.2：媒体库体检（H1-H9 报告 + 确认后修复 + 一键撤销 + 清单导出）
   healthScan: (opts) => ipcRenderer.invoke('health:scan', opts),

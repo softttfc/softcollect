@@ -1430,3 +1430,7 @@ html.wp-on[data-palette="day"] body::after { display: none; } /* 壁纸模式关
 /* 进度条：轨道半透 + 填充微光 */
 #progress::before { background: color-mix(in srgb, var(--track) 80%, transparent); }
 #progress-fill { box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 35%, transparent); }
+
+/* V5.2.3：ABX 盲听遮罩——模糊主界面格式/链路胶囊（防编码规格泄露破坏盲听），退出盲听自动移除 */
+html.abx-blind-active .am-badge { filter: blur(6px) !important; opacity: .3 !important; pointer-events: none !important; }
+.abx-blind-mask { filter: blur(5px); user-select: none; pointer-events: none; }

@@ -170,6 +170,11 @@
               // 译文轨（源自带 tlyric）：一并缓存，AM 歌词按时间戳合并显示
               window.__annieStreamTlyByPath = window.__annieStreamTlyByPath || {};
               window.__annieStreamTlyByPath[state.currentPath] = ly.tlyric || '';
+              // Lyric V2: word-timed LX lyric (<relativeStart,duration>) + romaji for the desktop lyric window
+              window.__annieStreamLxByPath = window.__annieStreamLxByPath || {};
+              window.__annieStreamLxByPath[state.currentPath] = ly.lxlyric || '';
+              window.__annieStreamRlyByPath = window.__annieStreamRlyByPath || {};
+              window.__annieStreamRlyByPath[state.currentPath] = ly.rlyric || '';
               if (window.annieStage && window.annieStage.setLyricText) window.annieStage.setLyricText(ly.lrc, ly.tlyric); // V4.4：译文轨一并注入舞台
               try { document.dispatchEvent(new CustomEvent('annie-stream-lyric', { detail: { path: state.currentPath } })); } catch (e) { }
             }).catch(function () { });

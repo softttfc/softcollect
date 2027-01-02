@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>安妮桌面歌词</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="overlay" class="overlay">
+    <div id="control-row" class="control-row" role="toolbar" aria-label="桌面歌词简易控制">
+      <div class="bar-space" data-drag-space="1" title="按住拖动歌词窗口"></div>
+      <button data-action="lock" title="锁定并鼠标穿透">锁定</button>
+      <button data-action="font-dec" title="缩小基础字号">A−</button>
+      <button data-action="font-inc" title="放大基础字号；超出窗口会自动扩窗">A+</button>
+      <button data-action="mode" id="btn-mode" title="点击切换 双行 → 多行 → 单行">双行</button>
+      <button data-action="top" id="btn-top" title="切换是否置顶">置顶</button>
+      <button data-action="settings" title="在安妮播放器中打开详细设置">设置</button>
+      <div class="bar-space" data-drag-space="1" title="按住拖动歌词窗口"></div>
+    </div>
+    <div id="lyric-fade" class="lyric-fade">
+      <div id="lyric-backdrop" class="lyric-backdrop" aria-hidden="true"></div>
+      <div id="lyric-area" class="lyric-area">
+        <div id="lyric-view" class="lyr-view bl-view bl-mode-classic"></div>
+        <div id="status" class="status" hidden></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -2,7 +2,7 @@
 // 安妮播放器 V1 预览版 (Annie Player V1 Preview) —— Electron 主进程
 // 职责：窗口、引擎子进程生命周期、曲库/标签/歌词 IPC。
 
-const { app, BrowserWindow, ipcMain, dialog, session, globalShortcut, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, globalShortcut, nativeImage, shell, screen } = require('electron');
 // V4.4：Windows 原生遮挡检测（CalculateNativeWinOcclusion）会在全屏切换/窗口被遮挡后误判，
 // 把渲染器 rAF 节流到 ~1fps——彩胶惯性旋转因此停死（视觉上只有表把/点击能动）。
 // 在 app ready 前关闭遮挡与后台节流（webPreferences.backgroundThrottling:false 只管隐藏态）。
@@ -29,6 +29,8 @@ const remote = require('./remote'); // V4.3.12：局域网手机遥控（脑暴 
 const healthCheck = require('./healthCheck'); // V4.4.2：媒体库体检（H1-H9 + 修复撤销快照）
 const backup = require('./backup'); // V4.4.2：备份 2.0（分内容导出/inspect/覆盖+合并 apply）
 const trackMatcher = require('./trackMatcher'); // V4.4.2：五级匹配共享（.anniepl 导入 + 备份迁移二次匹配）
+const storeSafety = require('./storeSafety'); // V5.2.2 P0：library.json 损坏隔离 + 启动快照轮转（纯 Node）
+const diagExtras = require('./diagExtras'); // P1-1：诊断包 2.0 脱敏与扩展摘要（纯 Node）
 
 // V4.4.3 安全审计（P0）：主进程最后防线——任何未捕获异常/未处理 Promise 拒绝都先写环形缓冲
 // （诊断包带出）再决定是否退出。流缓存等「本应静默」的异步错误此前会直接让整个播放器消失。
@@ -292,7 +294,15 @@ function loadStore() {
     if (!s.stats || typeof s.stats !== 'object') s.stats = {}; // Pro beat0.0.1：播放统计
     _storeMem = s;
   }
-  catch { _storeMem = { folders: [], tracks: [], volume: 1, backend: null, favorites: [], playlists: [], streamPlaylists: [], metaCache: {}, stats: {} }; }
+  catch (e) {
+    // V5.2.2 P0：解析失败先隔离损坏原件（复制到 store-quarantine，按 mtime+size 幂等并轮转），
+    // 再进空库默认值；避免随后 flush 的空库原子覆盖损坏文件，导致收藏/歌单/统计失去现场。
+    try {
+      const q = storeSafety.quarantineCorruptStore(storePath(), e && e.message);
+      if (q && q.file) console.error('[store] library.json 解析失败，损坏原件副本已隔离:', q.file, '| 原始错误:', e && e.message);
+    } catch (qe) { console.error('[store] 损坏隔离本身失败:', qe && qe.message); }
+    _storeMem = { folders: [], tracks: [], volume: 1, backend: null, favorites: [], playlists: [], streamPlaylists: [], metaCache: {}, stats: {} };
+  }
   return _storeMem;
 }
 
@@ -329,6 +339,16 @@ function saveStore(patch) {
 
 // 退出前强制落盘防抖窗口内的未保存变更
 app.on('before-quit', () => { try { flushStore(); } catch { } });
+
+// V5.2.2 P0：ready 后对「合法」library.json 做启动/升级快照（版本变化或距上次≥24h 触发，保留 5 份）。
+// 快照失败只记日志、绝不影响启动；损坏库不会进入快照（loadStore catch 侧已做损坏隔离）。
+app.whenReady().then(() => {
+  try {
+    const backupDir = path.join(app.getPath('userData'), 'store-backups');
+    const r = storeSafety.maybeSnapshotStore(storePath(), backupDir, { version: app.getVersion() });
+    if (r && r.taken) console.log('[store-safety] 启动快照已创建:', r.file);
+  } catch (e) { console.error('[store-safety] 启动快照失败:', e && e.message); }
+}).catch(() => { });
 
 // ---------- 窗口 ----------
 function createWindow() {
@@ -375,6 +395,12 @@ function createWindow() {
   /* V4.3：关闭按钮三选一——每次询问 / 最小化到托盘 / 直接退出。
    * 拦截 'close'：未记忆选择时弹原生对话框（带「以后都这样执行」勾选），
    * 记忆后按 store.ui.closeBehavior 直接执行；更新安装/托盘菜单退出等强退路径直接放行。 */
+  /* V5.2：鼠标侧键（XButton1 后退 / XButton2 前进）在 Windows 上以 app-command 到达，转给渲染层做层级/历史导航 */
+  mainWindow.on('app-command', (e, cmd) => {
+    if (cmd !== 'browser-backward' && cmd !== 'browser-forward') return;
+    if (e && e.preventDefault) e.preventDefault();
+    try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('annie:nav', cmd === 'browser-backward' ? 'back' : 'forward'); } catch { }
+  });
   mainWindow.on('close', (e) => {
     if (global.__svlxQuitting || pendingInstall) return;
     const st0 = loadStore();
@@ -426,22 +452,16 @@ function sendPlayerAction(action) { try { mainWindow?.webContents.send('tray:act
 // SVLX 托盘（src/main.js）复用此通道发播控动作
 global.__svlxPlayerAction = sendPlayerAction;
 
-// ---------- V3.5.8：全局快捷键（媒体键 + Ctrl+Alt 组合；store.globalHotkeys=false 关闭） ----------
-const HOTKEY_MAP = [
-  ['MediaPlayPause', 'toggle'], ['MediaNextTrack', 'next'], ['MediaPreviousTrack', 'prev'],
-  ['Ctrl+Alt+Space', 'toggle'], ['Ctrl+Alt+Right', 'next'], ['Ctrl+Alt+Left', 'prev'],
-  ['Ctrl+Alt+Up', 'volup'], ['Ctrl+Alt+Down', 'voldn'],
-];
-let hotkeysOn = false;
-function applyGlobalHotkeys() {
-  try { globalShortcut.unregisterAll(); } catch { }
-  hotkeysOn = false;
-  if (loadStore().globalHotkeys === false) return;
-  for (const [acc, act] of HOTKEY_MAP) {
-    try { globalShortcut.register(acc, () => sendPlayerAction(act)); } catch { } // 被占用就跳过，不影响其他键
+// ---------- V3.5.8 / V5.2.3：全局快捷键（store.globalHotkeys 总开关 + store.globalHotkeyMap 可自定义绑定；占用失败可上报） ----------
+let _hkManager = null;
+function hkManager() {
+  if (!_hkManager) {
+    const { createGlobalHotkeyManager } = require('./global-hotkeys.cjs');
+    _hkManager = createGlobalHotkeyManager({ globalShortcut, sendAction: (act) => sendPlayerAction(act), loadStore, saveStore });
   }
-  hotkeysOn = true;
+  return _hkManager;
 }
+function applyGlobalHotkeys() { try { hkManager().apply(); } catch { } }
 app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { } });
 
 // ---------- 系统托盘（Pro beat0.0.1：含迷你模式 / 桌面歌词入口） ----------
@@ -550,12 +570,19 @@ function registerIpc() {
     mainWindow.setFullScreen(!!v);
   });
 
-  // V3.5.8：全局快捷键开关（持久化在 store.globalHotkeys，默认开）
+  // V3.5.8 / V5.2.3：全局快捷键开关与自定义绑定（持久化在 store.globalHotkeys / globalHotkeyMap，默认开）
   ipcMain.handle('hotkeys:get', () => loadStore().globalHotkeys !== false);
-  ipcMain.handle('hotkeys:setEnabled', (_e, on) => {
-    saveStore({ globalHotkeys: !!on });
-    applyGlobalHotkeys();
-    return hotkeysOn;
+  ipcMain.handle('hotkeys:setEnabled', (_e, on) => hkManager().setEnabled(!!on).hotkeysOn);
+  ipcMain.handle('hotkeys:getState', () => hkManager().getState());
+  ipcMain.handle('hotkeys:setBinding', (_e, m) => (m ? hkManager().setBinding(m.action, m.slot, m.acc) : { ok: false, error: '参数为空' }));
+  ipcMain.handle('hotkeys:reset', () => hkManager().resetDefaults());
+  // A/B 音质对比选本地音源文件
+  ipcMain.handle('abx:pickAudio', async () => {
+    try {
+      const r = await dialog.showOpenDialog(mainWindow, { title: '选择本地对比音源', properties: ['openFile'], filters: [{ name: '音频文件', extensions: ['flac', 'mp3', 'wav', 'ape', 'aiff', 'aif', 'm4a', 'aac', 'alac', 'ogg', 'opus', 'wma', 'tta', 'wv', 'mka'] }] });
+      if (!r || r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
+      return { ok: true, path: r.filePaths[0] };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
   });
   // 渲染侧上报播放状态 → 窗口标题 + 托盘提示
   ipcMain.on('player:state', (_e, s) => {
@@ -1312,13 +1339,14 @@ function registerIpc() {
     const store = loadStore();
     const cache = store.metaCache;
     // V4.3.16：旧缓存里的 .wav 条目可能是乱码（wv 标记 <2 均为旧逻辑产物），强制重解析
-    const missing = paths.filter(p => (!cache[p] || (p.toLowerCase().endsWith('.wav') && cache[p].wv !== 2)) && !p.includes('#cue') && !p.includes('#iso')); // Pro：CUE/ISO 虚拟分轨不触碰文件系统
+    // V5.2.1：老缓存没有 track 字段（曲目号从未落盘）→ 视为未命中，重读标签补上 track/disc
+    const missing = paths.filter(p => (!cache[p] || cache[p].track === undefined || (p.toLowerCase().endsWith('.wav') && cache[p].wv !== 2)) && !p.includes('#cue') && !p.includes('#iso')); // Pro：CUE/ISO 虚拟分轨不触碰文件系统
     if (missing.length) {
       let fresh = await metaViaWorker(missing);
       if (!fresh) fresh = await library.readMetaBatch(missing);
       for (const [p, m] of Object.entries(fresh)) {
         if (m && m.ok) {
-          cache[p] = { ...(cache[p] || {}), title: m.title, artist: m.artist, album: m.album, genre: m.genre || '', year: m.year || 0, track: m.track || '', disc: m.disc || '', ...(p.toLowerCase().endsWith('.wav') ? { wv: 2 } : {}) };
+          cache[p] = { ...(cache[p] || {}), title: m.title, artist: m.artist, album: m.album, genre: m.genre || '', year: m.year || 0, track: m.track || '', disc: m.disc || '', codec: m.codec || '', sampleRate: m.sampleRate || 0, bitsPerSample: m.bitsPerSample || 0, bitrate: m.bitrate || 0, channels: m.channels || 0, duration: m.duration || 0, ...(p.toLowerCase().endsWith('.wav') ? { wv: 2 } : {}) };
         }
       }
       saveStore({ metaCache: cache });
@@ -1511,70 +1539,20 @@ function registerIpc() {
     return { ok: true, on: !!on };
   });
 
-  /* ---------------- Pro beat0.0.1：桌面歌词窗口 ---------------- */
-  let dlyrWin = null;
-  let dlyrCompatCur = false; // 当前桌面歌词窗是否为兼容模式（不透明）
-  function openDlyrWin() {
-    const lbSt = loadStore();
-    const lb = lbSt.ui && lbSt.ui.dlyrBounds; // V4.3.13：位置/尺寸记忆（洛雪同款）
-    // V4.3.13：兼容模式——transparent:true 在 Windows 高 DPI（scaleFactor≠1）下走 WS_EX_LAYERED，
-    // 命中测试坐标错位，鼠标事件整个进不了窗口（Electron/Chromium 未解 bug，洛雪同病）。
-    // 兼容模式改全不透明窗口（setOpacity 也会加 LAYERED，同样禁用，见 dlyrics:ctl），鼠标 100% 可靠。
-    const dlyrCompat = !!(lbSt.ui && lbSt.ui.dlyrCompat);
-    dlyrCompatCur = dlyrCompat;
-    dlyrWin = new BrowserWindow({
-      width: (lb && lb.w) || 760, height: (lb && lb.h) || 128,
-      x: lb && Number.isFinite(lb.x) ? lb.x : undefined,
-      y: lb && Number.isFinite(lb.y) ? lb.y : undefined,
-      frame: false, transparent: !dlyrCompat, resizable: true,
-      backgroundColor: dlyrCompat ? '#0b0e17' : undefined,
-      alwaysOnTop: true, skipTaskbar: true, hasShadow: false, minimizable: false, maximizable: false,
-      webPreferences: {
-        preload: path.join(__dirname, 'preload.js'),
-        contextIsolation: true, nodeIntegration: false, sandbox: false
-      }
-    });
-    dlyrWin.loadFile(path.join(__dirname, '..', 'renderer', 'desktop-lyrics.html'));
-    dlyrWinRef = dlyrWin; // 供引擎事件分流识别
-    // V4.3.13：拖动/缩放后存 bounds（防抖落盘走 store 惯例：touchStore + 防抖 flush）
-    let dlyrBoundsT = null;
-    const saveBounds = () => {
-      if (!dlyrWin || dlyrWin.isDestroyed()) return;
-      const b = dlyrWin.getBounds();
-      const s2 = loadStore();
-      s2.ui = s2.ui || {}; s2.ui.dlyrBounds = { x: b.x, y: b.y, w: b.width, h: b.height };
-      touchStore();
-      clearTimeout(dlyrBoundsT); dlyrBoundsT = setTimeout(() => flushStore(), 800);
-    };
-    dlyrWin.on('moved', saveBounds);
-    dlyrWin.on('resized', saveBounds);
-    dlyrWin.on('closed', () => { dlyrWin = null; dlyrWinRef = null; try { mainWindow?.webContents.send('dlyrics:closed'); } catch { } });
-  }
-  ipcMain.handle('dlyrics:toggle', () => {
-    if (dlyrWin) { dlyrWin.close(); return { ok: true, shown: false }; }
-    openDlyrWin();
-    return { ok: true, shown: true };
-  });
-  // V4.3.13：兼容模式开关（设置页）——transparent 只能创建时定，开关后重建窗口
-  ipcMain.handle('dlyrics:setCompat', (_e, v) => {
-    const s2 = loadStore();
-    s2.ui = s2.ui || {}; s2.ui.dlyrCompat = !!v;
-    touchStore(); flushStore();
-    if (dlyrWin && !dlyrWin.isDestroyed()) { dlyrWin.close(); setTimeout(openDlyrWin, 200); }
-    return { ok: true };
-  });
-  ipcMain.handle('dlyrics:getCompat', () => { const s2 = loadStore(); return !!(s2.ui && s2.ui.dlyrCompat); });
-  ipcMain.on('dlyrics:line', (_e, payload) => { try { dlyrWin?.webContents.send('dlyrics:line', payload); } catch { } });
+  /* ---------------- 桌面歌词 V2（测试版接入；替换旧 desktop-lyrics.html 窗） ---------------- */
+  const lyricsV2 = require('./lyrics-v2')({ app, BrowserWindow, ipcMain, screen });
+  lyricsV2.setMainWindowGetter(() => mainWindow);
+  lyricsV2.register();
+  global.__annieLyricsV2 = lyricsV2;
+  // 外观分享包（.annietheme）：纯 JSON 白名单导入/导出，桌面歌词 V2 部分在主进程直接生效
+  require('./theme-pack.cjs').registerThemePackIpc({ ipcMain, dialog, getMainWindow: () => mainWindow, lyricsV2 });
+  ipcMain.handle('dlyrics:toggle', () => lyricsV2.toggle());
+  ipcMain.handle('dlyrics:setCompat', () => ({ ok: true, compat: false, v2: true }));
+  ipcMain.handle('dlyrics:getCompat', () => false);
+  ipcMain.on('dlyrics:line', (_e, payload) => { try { lyricsV2.onMainPayload(payload); } catch (e) { console.error('[lyrics-v2] payload', e); } });
   ipcMain.on('dlyrics:ctl', (_e, payload) => {
-    if (!dlyrWin) return;
-    if (payload.lock != null) {
-      dlyrWin.setIgnoreMouseEvents(!!payload.lock, { forward: true });
-    }
-    // V4.3.13：兼容模式下禁用 setOpacity——它在 Windows 上同样通过 WS_EX_LAYERED 实现，
-    // 会重新触发高 DPI 分层窗鼠标事件丢失 bug（实测 exstyle 0x00280108 仍带 LAYERED）
-    if (payload.opacity != null && !dlyrCompatCur) dlyrWin.setOpacity(Math.max(0.2, Math.min(1, payload.opacity)));
-    // V4.3.13：桌面歌词工具栏播放控制 → 转主窗口（复用遥控指令通道 remote:cmd）
-    if (payload.cmd) { try { mainWindow?.webContents.send('remote:cmd', { cmd: payload.cmd }); } catch { } }
+    if (!payload) return;
+    if (payload.lock != null) lyricsV2.setLocked(!!payload.lock);
   });
 
   /* ---------------- Pro beat0.0.1：拖放展开（递归目录 → 音频文件列表） ---------------- */
@@ -1663,6 +1641,13 @@ function registerIpc() {
           } catch { return '(读取失败)'; }
         })() },
       { name: 'main-process-errors.txt', content: processErrorRing.map(x => x.t + ' [' + x.kind + '] ' + x.msg).join('\n') || '(空)' }, // V4.4.3：主进程未捕获异常兜底记录
+      // P1-1：新增 diag-events.json（更新链路事件/错误、音源取址失败计数与脱敏明细、快照与隔离清单；原有条目完全不变）
+      diagExtras.buildDiagEventsEntry({
+        updateEvents: __updateDiagRing.list(),
+        streamFails: __streamFailRing.list(),
+        streamCounts: __streamCounts,
+        storeSummary: diagExtras.buildStoreSafetySummary(app.getPath('userData'))
+      }),
     ]);
     fs.writeFileSync(r.filePath, zip);
     return { ok: true, path: r.filePath };
@@ -1874,6 +1859,42 @@ function registerIpc() {
     return { ok: true };
   });
 
+  /* ---------------- P1-3：自动快照列表 / 立即备份 / 从快照恢复（恢复后自动重启） ---------------- */
+  ipcMain.handle('snapshots:list', () => {
+    try {
+      const dir = path.join(app.getPath('userData'), 'store-backups');
+      return { ok: true, snapshots: storeSafety.listStoreSnapshots(dir, 10) };
+    } catch (e) { return { ok: false, reason: String((e && e.message) || e), snapshots: [] }; }
+  });
+  ipcMain.handle('snapshots:backupNow', () => {
+    try {
+      flushStore(); // 先把防抖窗口内的改动落盘，确保拍到最新状态
+      const dir = path.join(app.getPath('userData'), 'store-backups');
+      const r = storeSafety.forceSnapshotStore(storePath(), dir, { version: app.getVersion(), keep: 5 });
+      if (!r.taken) return { ok: false, reason: r.reason || 'snapshot-skipped' };
+      return { ok: true, name: path.basename(r.file), snapshots: storeSafety.listStoreSnapshots(dir, 10) };
+    } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+  });
+  ipcMain.handle('snapshots:restore', (_e, name) => {
+    try {
+      // 先落盘当前未保存改动，使 pre-restore 保护副本包含最近几秒的状态
+      try { flushStore(); } catch { }
+      const dir = path.join(app.getPath('userData'), 'store-backups');
+      const r = storeSafety.restoreStoreSnapshot(storePath(), dir, String(name || ''));
+      // 关键：同步替换内存 _storeMem 并清零脏标记/定时器，否则后续 flushStore/before-quit 会用旧内存覆盖恢复结果
+      _storeMem = r.store;
+      _storeDirty = false;
+      clearTimeout(_storeTimer); _storeTimer = null;
+      setupLibraryWatch();
+      // 延迟 350ms 再重启，确保本 IPC 的 ok 返回值先送达渲染层；走完整退出链（app.quit 触发 before-quit）
+      setTimeout(() => {
+        try { flushStore(); app.relaunch(); app.quit(); }
+        catch { try { app.exit(0); } catch { } }
+      }, 350);
+      return { ok: true, restarting: true, restoredStats: r.restoredStats, preRestoreName: r.preRestoreName };
+    } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+  });
+
   /* ---------------- V4.4.2：媒体库体检（Slice A：H1-H9；只扫描出报告，修复须渲染层逐项确认） ----------------
    * 进度/结束走 health:event（对齐 fakescan 模式）；修复前生成撤销快照存 store.healthUndo，
    * 仅留最近一次；快照超 5MB 降级为返回 manifest 供渲染层导出 JSON 清单（不写撤销凭证）。 */
@@ -1998,7 +2019,7 @@ function registerIpc() {
     const store = loadStore();
     const c = store.metaCache[p];
     // V4.3.16：.wav 旧缓存可能是乱码——wv 标记 <2 视为未命中，重走 readMeta（含 INFO 直读+仲裁）
-    if (c && mtimeMs && c.mtimeMs === mtimeMs && (!p.toLowerCase().endsWith('.wav') || c.wv === 2)) {
+    if (c && mtimeMs && c.mtimeMs === mtimeMs && c.track !== undefined && (!p.toLowerCase().endsWith('.wav') || c.wv === 2)) { // V5.2.1：无 track 的老缓存重读
       let cover = library.getCachedCover(p, mtimeMs);
       if (cover === undefined) { // V4.3.18：内存 LRU 未命中 → 磁盘缓存，仍免 readMeta
         cover = library.getDiskCover(p, mtimeMs);
@@ -2010,7 +2031,8 @@ function registerIpc() {
           genre: c.genre || '', year: c.year || 0, duration: c.duration || 0,
           codec: c.codec || '', sampleRate: c.sampleRate || 0, bitsPerSample: c.bitsPerSample || 0,
           bitrate: c.bitrate || 0, channels: c.channels || 0,
-          fileSize: c.fileSize || 0, mtimeMs, cover
+          fileSize: c.fileSize || 0, mtimeMs, cover,
+          track: c.track || '', disc: c.disc || '', albumArtist: c.albumArtist || ''
         };
       }
     }
@@ -2023,6 +2045,7 @@ function registerIpc() {
         ...(store.metaCache[p] || {}), // 保留 loudness / fakeScan 等外部写入的字段
         title: meta.title, artist: meta.artist, album: meta.album,
         genre: meta.genre || '', year: meta.year || 0, duration: meta.duration || 0,
+        track: meta.track || '', disc: meta.disc || '', albumArtist: meta.albumArtist || '', // V5.2.1：曲目号/碟号/专辑艺术家落盘（原来漏了，导致曲目号永远缺失）
         codec: meta.codec || '', sampleRate: meta.sampleRate || 0, bitsPerSample: meta.bitsPerSample || 0,
         bitrate: meta.bitrate || 0, channels: meta.channels || 0,
         fileSize: meta.fileSize || 0, mtimeMs: mt,
@@ -2043,14 +2066,14 @@ function registerIpc() {
     for (const p of paths) {
       if (p.includes('#cue') || p.includes('#iso')) {
         const c = store.metaCache[p] || {};
-        out[p] = { ok: true, title: c.title || '', artist: c.artist || '', album: c.album || '', duration: c.duration || 0, cue: true };
+        out[p] = { ok: true, title: c.title || '', artist: c.artist || '', album: c.album || '', duration: c.duration || 0, cue: true, track: c.track || '', disc: c.disc || '' };
         continue;
       }
       let mtimeMs = 0;
       try { mtimeMs = fs.statSync(p).mtimeMs; } catch { }
       const c = store.metaCache[p];
       // V4.3.16：.wav 旧缓存可能是乱码——wv 标记 <2 视为未命中
-      if (c && mtimeMs && c.mtimeMs === mtimeMs && (!p.toLowerCase().endsWith('.wav') || c.wv === 2)) {
+      if (c && mtimeMs && c.mtimeMs === mtimeMs && c.track !== undefined && (!p.toLowerCase().endsWith('.wav') || c.wv === 2)) { // V5.2.1：无 track 的老缓存重读
         let cover = library.getCachedCover(p, mtimeMs);
         if (cover === undefined) { // V4.3.18：内存 LRU 未命中 → 磁盘缓存
           cover = library.getDiskCover(p, mtimeMs);
@@ -2062,7 +2085,8 @@ function registerIpc() {
             genre: c.genre || '', year: c.year || 0, duration: c.duration || 0,
             codec: c.codec || '', sampleRate: c.sampleRate || 0, bitsPerSample: c.bitsPerSample || 0,
             bitrate: c.bitrate || 0, channels: c.channels || 0,
-            fileSize: c.fileSize || 0, mtimeMs, cover
+            fileSize: c.fileSize || 0, mtimeMs, cover,
+            track: c.track || '', disc: c.disc || '', albumArtist: c.albumArtist || ''
           };
           continue;
         }
@@ -2080,6 +2104,7 @@ function registerIpc() {
             ...(store.metaCache[p] || {}),
             title: meta.title, artist: meta.artist, album: meta.album,
             genre: meta.genre || '', year: meta.year || 0, duration: meta.duration || 0,
+            track: meta.track || '', disc: meta.disc || '', albumArtist: meta.albumArtist || '', // V5.2.1：曲目号/碟号/专辑艺术家落盘
             codec: meta.codec || '', sampleRate: meta.sampleRate || 0, bitsPerSample: meta.bitsPerSample || 0,
             bitrate: meta.bitrate || 0, channels: meta.channels || 0,
             fileSize: meta.fileSize || 0, mtimeMs: mt,
@@ -2194,7 +2219,23 @@ function registerIpc() {
 
   // 流媒体平台（洛雪 musicSdk：酷狗 / 酷我 / 咪咕 / QQ / 网易）
   ipcMain.handle('stream:search', (_e, params) => streaming.search(params));
-  ipcMain.handle('stream:songUrl', (_e, params) => streaming.songUrl(params));
+  ipcMain.handle('stream:songUrl', async (_e, params) => {
+    // P1-1：只读记录取址成败与失败原因（脱敏），原样返回结果/原样抛错，不改变任何播放或下载契约
+    try {
+      const r = await streaming.songUrl(params);
+      const chk = diagExtras.inspectResolveResult(r);
+      if (chk.ok) { __streamCounts.ok++; }
+      else {
+        __streamCounts.fail++;
+        __streamFailRing.push({ t: new Date().toISOString(), source: String(params && (params.provider || params.source || (params.song && params.song.provider)) || '?').slice(0, 20), quality: String(params && params.quality || '').slice(0, 20), reason: chk.reason, url: r && typeof r.url === 'string' && r.url ? diagExtras.sanitizeUrl(r.url) : undefined });
+      }
+      return r;
+    } catch (e) {
+      __streamCounts.fail++;
+      __streamFailRing.push({ t: new Date().toISOString(), source: String(params && (params.provider || params.source || (params.song && params.song.provider)) || '?').slice(0, 20), quality: String(params && params.quality || '').slice(0, 20), reason: diagExtras.sanitizeText(e, 240), thrown: true });
+      throw e;
+    }
+  });
   ipcMain.handle('stream:lyric', (_e, params) => streaming.lyric(params));
 ipcMain.handle('stream:getPic', (_e, params) => streaming.getPic(params));
 ipcMain.handle('stream:coverProxy', (_e, url) => streaming.coverProxy(url));
@@ -2311,6 +2352,11 @@ ipcMain.handle('stream:albumSongs', (_e, params) => streaming.albumSongs(params)
 // 用户侧体验：后台静默下载差量包（几 MB），下完弹窗询问是否重启安装；选"稍后"则下次启动生效。
 // 注意：SVLX/非 SVLX 两种启动模式共用（原定义在 else 分支内，SVLX 模式下永不执行）
 let __manualCheckUpdate = null;
+// P1-1：更新事件与流媒体取址失败环形缓冲（模块级，供 setupAutoUpdate / 取址 IPC / diag:export 共享）
+const __updateDiagRing = diagExtras.createRing(60);
+const __streamFailRing = diagExtras.createRing(30);
+const __streamCounts = { ok: 0, fail: 0 };
+
 function setupAutoUpdate() {
   if (!app.isPackaged) return;
   let autoUpdater;
@@ -2325,6 +2371,10 @@ function setupAutoUpdate() {
   // 设置中心「更新」页状态推送（checking/available/latest/downloading/ready/error）
   const sendUpd = (status, data) => {
     try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app:updateStatus', { status, data }); } catch { }
+    // P1-1：记录非进度类状态（error 详情也随 data 进入 ring 并脱敏），避免下载百分比刷爆缓冲
+    if (status !== 'downloading') {
+      try { __updateDiagRing.push({ t: new Date().toISOString(), status: String(status || ''), data: diagExtras.sanitizeText(data == null ? '' : String(data), 300) }); } catch { }
+    }
   };
   autoUpdater.on('checking-for-update', () => { ulog.info('[updater] checking'); sendUpd('checking'); });
   autoUpdater.on('update-available', (info) => { ulog.info('[updater] available: ' + (info && info.version)); sendUpd('available', info && info.version); });

@@ -258,7 +258,7 @@
       var _lvLast = '';
       setInterval(function () {
         var A = window.__annieAMInternal; if (!A || !A.S) return;
-        var st = JSON.stringify({ v: A.S.view, a: A.S.albumKey || null, f: A.S.folderPath || null });
+        var st = JSON.stringify({ v: A.S.view, a: A.S.albumKey || null, f: A.S.folderPath || null, r: A.S.artistKey || null });
         if (st !== _lvLast) { _lvLast = st; try { localStorage.setItem('annieplayer.am.lastView', st); } catch (e) { } }
       }, 800);
       var _lvTries = 0;
@@ -267,15 +267,15 @@
         var A = window.__annieAMInternal; if (!A || !A.S) { if (_lvTries > 100) clearInterval(_lvT); return; }
         var st2 = null; try { st2 = JSON.parse(localStorage.getItem('annieplayer.am.lastView') || 'null'); } catch (e) { }
         if (!st2 || !st2.v) { clearInterval(_lvT); return; }
-        var _vT = st2.v, _aT = st2.a || null, _fT = st2.f || null;
+        var _vT = st2.v, _aT = st2.a || null, _fT = st2.f || null, _rT = st2.r || null;
         /* 播放列表还没加载完就再等一会儿（避免恢复到一个暂时不存在的歌单） */
         if ((_vT.indexOf('pl:') === 0 || _vT.indexOf('spl:') === 0) && _lvTries < 40) {
           var _id = _vT.split(':')[1];
           var _arr = _vT.indexOf('spl:') === 0 ? (A.S.streamPlaylists || []) : (A.S.playlists || []);
           if (!_arr.some(function (p) { return String(p.id) === String(_id); })) return;
         }
-        if (A.S.view !== _vT || (A.S.albumKey || null) !== _aT || (A.S.folderPath || null) !== _fT) {
-          A.S.view = _vT; A.S.albumKey = _aT; A.S.folderPath = _fT;
+        if (A.S.view !== _vT || (A.S.albumKey || null) !== _aT || (A.S.folderPath || null) !== _fT || (A.S.artistKey || null) !== _rT) {
+          A.S.view = _vT; A.S.albumKey = _aT; A.S.artistKey = _rT; A.S.folderPath = _fT;
           try { if (A.renderSidebar) A.renderSidebar(); if (A.renderView) A.renderView(); } catch (e) { }
         }
         clearInterval(_lvT);
@@ -488,6 +488,18 @@
     }
     vol.addEventListener('mouseenter', volKeep);
     vol.addEventListener('mouseleave', volScheduleHide);
+    /* V5.2：鼠标悬停在音量图标（.am-vol）上时，滚轮上下调音量（每格 5，0–100） */
+    vol.addEventListener('wheel', function (e) {
+      if (e.ctrlKey) return;                 // Ctrl+滚轮留给界面缩放
+      e.preventDefault();
+      var cur = +R.vol.value;
+      var nv = Math.max(0, Math.min(100, cur + (e.deltaY < 0 ? 5 : -5)));
+      if (nv === cur) return;
+      R.vol.value = nv;
+      R.vol.oninput();
+      volIco.innerHTML = amIcoTop(nv > 0 ? 'vol' : 'mute', 18);
+      volKeep();
+    }, { passive: false });
     R.vol.addEventListener('focus', volKeep); // 键盘 Tab 聚焦也保持
     // V4.3.22 修复：指针拖动结束后输入框仍持有 :focus，音量条卡在不消失。
     // 指针交互结束（change）即 blur；鼠标若还悬停区域上，:hover 会继续保持音量条。
@@ -581,6 +593,7 @@
         window.mine.toggleFavorite(p).then(function (favs) {
           state.favorites = new Set(favs);
           syncNpFav();
+          syncFavMarks();   // V5.2.1：顶栏红心变了，中间列表里对应行的红心也要立刻跟着变
           if (S.view === 'favorites') renderView();
         }).catch(function () { });
         return;
@@ -589,6 +602,7 @@
       if (AM.favCurrentStream) AM.favCurrentStream(r.left, r.bottom + 6);
     };
     syncNpFav();
+    AM.syncNpFav = syncNpFav; // V5.2.1：行内 ♥ 切换后立即同步顶栏
     setInterval(syncNpFav, 800); // 切歌/别处收藏后跟上状态（只是 Set.has，开销可忽略）
     // V4.3.16：复制播放中在线歌的平台分享链接
     var btnNpShare = el('button', 'am-tbtn', ''); btnNpShare.innerHTML = amIcoTop('link', 16);
@@ -1271,7 +1285,7 @@
   var _scrollDeadline = Date.now() + 60000;
   var _sideScrollDone = false, _viewScrollDone = false;
   var _userScrolled = false;   // 只有用户真的滚动过才写盘，避免启动瞬间的 0 覆盖上次位置
-  function viewScrollKey() { return (S.view || '') + '|' + (S.albumKey || ''); }
+  function viewScrollKey() { return (S.view || '') + '|' + (S.albumKey || '') + '|' + (S.artistKey || ''); }
   function scrollMemBind() {
     try {
       if (R.sidebar) {
@@ -1375,7 +1389,8 @@
   var AM_GRP_H = 52, AM_GRP_ROW_H = 40;
   function amSongGroupOn() {
     var v = S.view || '';
-    return (v === 'songs' || v === 'favorites' || v.indexOf('pl:') === 0) &&
+    /* V5.2：艺术家详情、专辑详情与歌曲/喜爱/播放列表同样遵循「歌曲列表按专辑分组」设置 */
+    return (v === 'songs' || v === 'favorites' || v.indexOf('pl:') === 0 || (v === 'artists' && !!S.artistKey) || (v === 'albums' && !!S.albumKey)) &&
       !!(window.annieSettings && window.annieSettings.ui && window.annieSettings.ui.amSongGroup);
   }
   function grpCollapsedSet() { return S._grpCollapsed || (S._grpCollapsed = new Set()); }
@@ -1732,7 +1747,8 @@
       '💿': '<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7.2" fill="#b39cf7"/><circle cx="9" cy="9" r="2.3" fill="#f7f4f2"/><circle cx="9" cy="9" r="1.1" fill="#c9b6ff"/></svg>',
       '📁': '<svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" fill="#ffc933" style="width:19px;height:19px;display:block"><path d="M3 5h18v14H3z"/><path d="M6 8h12v1.6H6z" fill="#fff" opacity=".45"/></svg>',
       '❤': '<svg viewBox="0 0 18 18" width="19" height="19" aria-hidden="true" style="width:19px;height:19px;display:block"><path d="M9 14.6S2.6 10.9 2.6 6.9A3.4 3.4 0 0 1 9 4.9a3.4 3.4 0 0 1 6.4 2c0 4-6.4 7.7-6.4 7.7Z" fill="#ff4d7d"/></svg>',
-      '🎧': '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 10v-.6a6 6 0 0 1 12 0V10" fill="none" stroke="#8a6ff0" stroke-width="1.8" stroke-linecap="round"/><rect x="2.2" y="9.6" width="3.2" height="4.6" rx="1.6" fill="#8a6ff0"/><rect x="12.6" y="9.6" width="3.2" height="4.6" rx="1.6" fill="#8a6ff0"/></svg>'
+      '🎧': '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 10v-.6a6 6 0 0 1 12 0V10" fill="none" stroke="#8a6ff0" stroke-width="1.8" stroke-linecap="round"/><rect x="2.2" y="9.6" width="3.2" height="4.6" rx="1.6" fill="#8a6ff0"/><rect x="12.6" y="9.6" width="3.2" height="4.6" rx="1.6" fill="#8a6ff0"/></svg>',
+      '👤': '<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true" style="width:18px;height:18px;display:block"><circle cx="9" cy="6.2" r="3" fill="#7cc4ff"/><path d="M2.8 15.2c0-2.9 2.8-4.8 6.2-4.8s6.2 1.9 6.2 4.8v.6H2.8z" fill="#7cc4ff"/></svg>'
     };
     function navIcoSpan(icon) {
       var sp = el('span', 'am-nav-ico');
@@ -1743,10 +1759,27 @@
       return sp;
     }
     function nav(icon, name, view) {
-      var b = el('button', 'am-nav' + (S.view === view && !S.albumKey && !S.folderPath ? ' cur' : ''));
+      var b = el('button', 'am-nav' + (S.view === view && !S.albumKey && !S.folderPath && !S.artistKey ? ' cur' : ''));
       b.appendChild(navIcoSpan(icon));
       b.appendChild(el('span', 'am-nav-name', name));
-      b.onclick = function () { S.view = view; S.albumKey = null; S.folderPath = null; renderSidebar(); renderView(); };
+      b.onclick = function () {
+        var now = Date.now();
+        var wasCur = (S.view === view && !S.albumKey && !S.folderPath && !S.artistKey);
+        /* V5.2：双击侧栏栏目 → 当前栏目回顶（同右下角回顶按钮）。
+           自己判连击（不依赖 dblclick 事件）：单击会重建侧栏，按钮换新实例后 dblclick 不一定触发；
+           若第一击是切到本栏目（刚切过来），这一组点击只算切栏目，不立刻回顶。 */
+        if (wasCur && S._navClkView === view && (now - (S._navClkAt || 0)) < 480) {
+          S._navClkAt = 0; S._navClkView = '';
+          if (AM.viewScrollTo) AM.viewScrollTo(0, true);
+          else if (R.content && R.content.scrollTo) R.content.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        S._navClkAt = wasCur ? now : 0;
+        S._navClkView = wasCur ? view : '';
+        if (wasCur && !S.msOn) return;   /* 点当前栏目：不重建视图（保留滚动/焦点），双击只做回顶 */
+        S.view = view; S.albumKey = null; S.folderPath = null; S.artistKey = null;
+        renderSidebar(); renderView();
+      };
       return b;
     }
 
@@ -1771,6 +1804,7 @@
     sb.appendChild(el('div', 'am-side-h', '资料库'));
     sb.appendChild(nav('🎵', '歌曲', 'songs'));
     sb.appendChild(nav('💿', '专辑', 'albums'));
+    sb.appendChild(nav('👤', '艺术家', 'artists'));   // V5.2：按演唱者浏览（资料库里）
     sb.appendChild(nav('📁', '文件夹', 'folders'));
     sb.appendChild(nav('❤️', '喜爱歌曲', 'favorites'));
 
@@ -2072,6 +2106,8 @@
     ['mtimeDesc', '修改时间 · 新→旧'], ['mtimeAsc', '修改时间 · 旧→新'],
     ['ctimeDesc', '创建时间 · 新→旧'], ['ctimeAsc', '创建时间 · 旧→新'], ['sizeDesc', '大小 · 大→小'], ['sizeAsc', '大小 · 小→大']];
   var ALBUM_SORT_OPTS = [['az', '名称 A–Z'], ['azArtist', '艺人 A–Z'], ['countDesc', '曲目数 · 多→少'], ['countAsc', '曲目数 · 少→多']];
+  var ARTIST_SORT_OPTS = [['az', '名称 A–Z'], ['countDesc', '歌曲数 · 多→少'], ['countAsc', '歌曲数 · 少→多']];
+  var ARTIST_DETAIL_SORT_OPTS = [['album', '按专辑顺序'], ['az', '标题 A–Z'], ['name', '文件名'], ['durDesc', '时长 · 长→短'], ['durAsc', '时长 · 短→长']];
   // V4.4.3：专辑详情页（进入某张专辑后）曲目排序——默认按发布顺序（碟号+曲目号标签）
   var ALBUM_DETAIL_SORT_OPTS = [['release', '按专辑发布顺序'], ['az', '标题 A–Z'], ['azArtist', '演唱者 A–Z'], ['name', '文件名'], ['durDesc', '时长 · 长→短'], ['durAsc', '时长 · 短→长']];
   function viewQuery(view) { return (S.viewQuery && S.viewQuery[view]) || ''; }
@@ -2084,6 +2120,8 @@
     if (S.view === 'favorites' && AM.favSortMode) return 'favorites#' + AM.favSortMode();
     if (S.view === 'albums' && !S.albumKey && AM.albumSortMode) return 'albums#' + AM.albumSortMode();
     if (S.view === 'albums' && S.albumKey && AM.albumDetailSortMode) return 'albumDetail#' + S.albumKey + '#' + AM.albumDetailSortMode(); // V4.4.3
+    if (S.view === 'artists' && !S.artistKey && AM.artistSortMode) return 'artists#' + AM.artistSortMode();
+    if (S.view === 'artists' && S.artistKey && AM.artistDetailSortMode) return 'artistDetail#' + S.artistKey + '#' + AM.artistDetailSortMode();
     return null;
   }
   function buildViewHead(title, cfg) {
@@ -2122,7 +2160,42 @@
         renderView();
       }));
     }
+    if (cfg.play) head.appendChild(viewPlayBtn(cfg.play));
     return head;
+  }
+  /* V5.2：「▶ 播放」类按钮按当前播放模式起播：
+     列表内随机/全库随机 → 随机挑一首开始（playList 会按模式洗牌），顺序/单曲循环 → 从第一首开始。 */
+  function playAllByMode(list) {
+    if (!list || !list.length) return;
+    var m = '';
+    try { m = (window.anniePlayMode && window.anniePlayMode.get) ? window.anniePlayMode.get() : ''; } catch (e) { }
+    var idx = (m === 'list-rand' || m === 'all-rand') ? Math.floor(Math.random() * list.length) : 0;
+    playList(list, idx);
+  }
+  /* V5.2：资料库视图头部右侧的「播放」按钮——播放当前界面列出的歌曲，不改顶栏播放模式 */
+  function viewPlayBtn(getList, title) {
+    var b = el('button', 'am-btn am-btn-accent am-view-play');
+    b.innerHTML = '<span class="am-btn-label">▶ 播放</span>';
+    b.title = title || '播放当前列表（不改变播放模式）';
+    b.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      var list = [];
+      try { list = (typeof getList === 'function' ? getList() : getList) || []; } catch (e1) { list = []; }
+      if (!list.length) { try { if (typeof proToast === 'function') proToast('当前界面没有可播放的歌曲'); } catch (e2) { } return; }
+      playAllByMode(list);
+    };
+    return b;
+  }
+  /* 当前文件夹（含子文件夹）里的全部歌曲——文件夹视图的「播放」用 */
+  function folderTracksDeep(fp) {
+    var base = normP(fp || '').replace(/\\+$/, '').toLowerCase();
+    if (!base) return allTracks();
+    var out = [];
+    allTracks().forEach(function (t) {
+      var d = normP(t.dir || '').toLowerCase();
+      if (d === base || d.indexOf(base + '\\') === 0) out.push(t);
+    });
+    return out;
   }
   /* 搜索框占位符：明示当前匹配字段（跟随排序方式） */
   /* V4.4.7（PR#6）：行内小按钮统一用 SVG。符号字形（⊕ ✕ ⋯）各自的墨迹基线不同，
@@ -2360,7 +2433,7 @@
       c._marqueeBound = true;
       c.addEventListener('mousedown', function (e) {
         if (e.button !== 0) return;
-        var inTableView = S.view === 'songs' || S.view === 'favorites' || (S.view === 'albums' && S.albumKey) || S.view.indexOf('pl:') === 0;
+        var inTableView = S.view === 'songs' || S.view === 'favorites' || (S.view === 'albums' && S.albumKey) || (S.view === 'artists' && S.artistKey) || S.view.indexOf('pl:') === 0;
         if (!inTableView) return;
         if (e.target.closest && e.target.closest('tr.am-tr, tr.am-grp-tr, thead, .am-view-head, .am-ms-bar, button, input, select, a, .am-az')) return;
         if (e.target === c && e.offsetX >= c.clientWidth) return; // 滚动条
@@ -2438,7 +2511,7 @@
     if (oldAz) oldAz.remove();
     S._az = null;
     // V4.1：视图切换动画只在「视图签名变化」时播放——切歌高亮/搜索输入/标签到达的重绘不闪
-    var sig = S.view + '|' + (S.albumKey || '') + '|' + (S.folderPath || '');
+    var sig = S.view + '|' + (S.albumKey || '') + '|' + (S.artistKey || '') + '|' + (S.folderPath || '');
     if (sig !== S._vswSig) {
       S._vswSig = sig;
       c.classList.remove('am-vsw'); void c.offsetWidth; c.classList.add('am-vsw');
@@ -2447,7 +2520,7 @@
     }
 
     // V4.3.22：多选模式只在 歌曲/专辑详情/喜爱歌曲 存活，切走即退出
-    if (S.msOn && !(S.view === 'songs' || S.view === 'favorites' || (S.view === 'albums' && S.albumKey) || S.view.indexOf('pl:') === 0)) {
+    if (S.msOn && !(S.view === 'songs' || S.view === 'favorites' || (S.view === 'albums' && S.albumKey) || (S.view === 'artists' && S.artistKey) || S.view.indexOf('pl:') === 0)) {
       S.msOn = false; if (S.msSel) S.msSel.clear();
     }
     // V4.4：快速多选（Ctrl/Shift/框选）不换视图沿用，换视图即清空（msOn 复选框模式维持原行为）
@@ -2463,6 +2536,7 @@
     var tracks = currentTracks();
 
     if (S.view === 'albums' && !S.albumKey) { renderAlbumGrid(c, reuseHead); return; }
+    if (S.view === 'artists' && !S.artistKey) { renderArtistGrid(c, reuseHead); return; }
     if (S.view === 'folders' && !S.folderPath) { renderFolderRoots(c); return; }
 
     var folderKids = null;
@@ -2477,7 +2551,14 @@
         S.folderPath = (isRoot || parent === p) ? null : parent;
         renderView();
       };
-      c.appendChild(fback);
+      /* V5.2：第一行 = 返回上级 + 右侧播放（当前文件夹内全部歌曲，含子文件夹）；标题仍在下一行（保持原布局） */
+      var fh1 = el('div');
+      fh1.style.cssText = 'display:flex;align-items:center;gap:10px';
+      fh1.appendChild(fback);
+      var fplay = viewPlayBtn(function () { return S.folderPath ? folderTracksDeep(S.folderPath) : allTracks(); }, '播放当前文件夹内全部歌曲（含子文件夹，不改变播放模式）');
+      fplay.style.marginLeft = 'auto';
+      fh1.appendChild(fplay);
+      c.appendChild(fh1);
       c.appendChild(el('div', 'am-view-h', S.folderPath.split('\\').filter(Boolean).pop() || S.folderPath));
       folderKids = folderChildren(S.folderPath);
       folderKids.forEach(function (g) {
@@ -2496,14 +2577,33 @@
         back.onclick = function () { S.albumKey = null; renderView(); };
         var dhead = el('div', 'am-view-head');
         dhead.dataset.hkey = 'albumDetail#' + S.albumKey + '#' + (AM.albumDetailSortMode ? AM.albumDetailSortMode() : 'release');
-        dhead.style.cssText = 'display:flex;align-items:center;gap:10px';
+        dhead.style.cssText = 'display:flex;gap:10px';
         dhead.appendChild(back);
         dhead.appendChild(el('div', 'am-view-h', S.albumKey));
         dhead.appendChild(sortDropdown(ALBUM_DETAIL_SORT_OPTS, AM.albumDetailSortMode ? AM.albumDetailSortMode() : 'release', function (v) {
           if (window.annieSettings) { annieSettings.ui.amAlbumDetailSort = v; annieSettings.save(); }
           renderView();
         }));
+        dhead.appendChild(viewPlayBtn(function () { return currentTracks(); }, '播放本专辑全部歌曲（不改变播放模式）'));
         c.appendChild(dhead);
+      }
+    } else if (S.view === 'artists' && S.artistKey) {
+      // V5.2：艺术家详情页头部 = ‹ 艺术家 返回 + 标题 + 排序下拉（沿用歌曲排序设置）
+      if (!reuseHead) {
+        var aback = el('button', 'am-btn am-btn-back', '');
+        aback.innerHTML = amIcoTop('back', 14) + '<span class="am-btn-label">艺术家</span>';
+        aback.onclick = function () { S.artistKey = null; renderView(); };
+        var ahead = el('div', 'am-view-head');
+        ahead.dataset.hkey = 'artistDetail#' + S.artistKey + '#' + (AM.artistDetailSortMode ? AM.artistDetailSortMode() : 'album');
+        ahead.style.cssText = 'display:flex;gap:10px';
+        ahead.appendChild(aback);
+        ahead.appendChild(el('div', 'am-view-h', S.artistKey));
+        ahead.appendChild(sortDropdown(ARTIST_DETAIL_SORT_OPTS, AM.artistDetailSortMode ? AM.artistDetailSortMode() : 'album', function (v) {
+          if (window.annieSettings) { annieSettings.ui.amArtistDetailSort = v; annieSettings.save(); }
+          renderView();
+        }));
+        ahead.appendChild(viewPlayBtn(function () { return currentTracks(); }, '播放该演唱者全部歌曲（不改变播放模式）'));
+        c.appendChild(ahead);
       }
     } else if (S.view.indexOf('pl:') === 0) {
       renderPlaylistHead(c);
@@ -2514,7 +2614,8 @@
       if (!reuseHead) c.appendChild(buildViewHead('喜爱歌曲', {
         view: 'favorites',
         search: { placeholder: songSearchPh(AM.favSortMode()) },
-        sort: { opts: SONG_SORT_OPTS, value: AM.favSortMode(), key: 'amFavSort' }
+        sort: { opts: SONG_SORT_OPTS, value: AM.favSortMode(), key: 'amFavSort' },
+        play: function () { return currentTracks(); }   /* V5.2：播放喜爱的全部歌曲 */
       }));
     } else {
       // V4.3.15：歌曲视图标题行——右侧排序下拉（首字母/文件名/修改时间/大小）
@@ -2523,7 +2624,8 @@
       if (!reuseHead) c.appendChild(buildViewHead('歌曲', {
         view: 'songs',
         search: { placeholder: songSearchPh(AM.songSortMode()) },
-        sort: { opts: SONG_SORT_OPTS, value: AM.songSortMode(), key: 'amSongSort' }
+        sort: { opts: SONG_SORT_OPTS, value: AM.songSortMode(), key: 'amSongSort' },
+        play: function () { return currentTracks(); }   /* V5.2：播放当前歌曲列表 */
       }));
     }
 
@@ -2531,12 +2633,15 @@
       ensureMetaDeep(); // 首字母排序依赖全库标签，闲时深加载（按块到达自动重排）；平铺排序不需要
     }
     if (amSongGroupOn()) ensureMetaDeep();   // V4.4.9：分组依赖全库专辑标签，否则启动时全挤进「未知专辑」
+    if (S.view === 'artists') ensureMetaDeep();   // V5.2：艺术家视图依赖标签里的演唱者
 
     if (!tracks.length) {
       // 文件夹层级页：只有子文件夹没有直属音频时不报「曲库为空」
       if (!(S.view === 'folders' && folderKids && folderKids.length)) {
         c.appendChild(el('div', 'am-empty',
           S.view === 'favorites' ? '还没有喜爱的歌曲' :
+          (S.view === 'artists' && S.artistKey) ? '该演唱者下没有匹配的歌曲' :
+          S.view === 'artists' ? '没有匹配的艺术家' :
           S.view === 'folders' ? '此文件夹内没有音频文件' :
           S.view.indexOf('pl:') === 0 ? '播放列表是空的——在歌曲行上点 ⊕ 添加' : '曲库为空，请先在设置中添加音乐文件夹'));
       }
@@ -2550,7 +2655,11 @@
 
   /* V4.3.20：文件夹根列表——媒体库根目录（点入逐级深入；根外目录兜底平铺） */
   function renderFolderRoots(c) {
-    c.appendChild(el('div', 'am-view-h', '文件夹'));
+    /* V5.2：头部改成 view-head（标题 + 右侧播放全部） */
+    var fh0 = el('div', 'am-view-head');
+    fh0.appendChild(el('div', 'am-view-h', '文件夹'));
+    fh0.appendChild(viewPlayBtn(function () { return allTracks(); }, '播放整个曲库（不改变播放模式）'));
+    c.appendChild(fh0);
     var groups = folderRoots();
     if (!groups.length) {
       c.appendChild(el('div', 'am-empty', '曲库为空——点击侧栏"添加歌曲文件夹…"开始'));
@@ -2658,6 +2767,144 @@
     setTimeout(onScroll, 0);
   }
 
+  /* ===== V5.2：艺术家视图——按演唱者聚合的卡片网格（点进去看该演唱者的歌） ===== */
+  function artistCardEl(it, idx) {
+    var card = el('div', 'am-album-card');
+    if (typeof idx === 'number') card.dataset.idx = idx;
+    var img = el('img'); img.alt = ''; img.loading = 'lazy';
+    if (it.first) {
+      albumCover(it.first, function (url) { if (url) applyAlbumCover(img, it.first, url); });
+    }
+    img.style.background = 'linear-gradient(135deg, rgba(150,160,190,.16), rgba(120,130,170,.10))';
+    card.appendChild(img);
+    card.appendChild(el('div', 'am-album-name', it.name));
+    card.appendChild(el('div', 'am-album-sub', it.count + ' 首 · ' + it.albums + ' 张专辑'));
+    card.onclick = function () { S.artistKey = it.name; renderView(); };
+    card.oncontextmenu = function (e) {
+      e.preventDefault();
+      var pop = R.pop;
+      pop.innerHTML = '';
+      pop.appendChild(el('div', 'am-pop-head', it.name));
+      pop.appendChild(el('div', 'am-pop-sep'));
+      var pd = el('button', 'am-pop-item', '🎵 播放该演唱者的全部歌曲（' + it.count + ' 首）');
+      pd.onclick = function () {
+        pop.classList.remove('on');
+        var list = currentTracksByArtist(it.name);
+        if (list.length) playAllByMode(list);
+      };
+      pop.appendChild(pd);
+      pop.classList.add('on');
+      var w = pop.offsetWidth, h = pop.offsetHeight;
+      pop.style.left = Math.min(e.clientX, window.innerWidth - w - 12) + 'px';
+      pop.style.top = Math.min(e.clientY, window.innerHeight - h - 12) + 'px';
+    };
+    return card;
+  }
+  function currentTracksByArtist(name) {
+    return allTracks().filter(function (t) {
+      var m = trackMeta(t);
+      var nm = (AM.artistNames ? AM.artistNames(m) : []);
+      if (nm.length) return nm.indexOf(name) >= 0;
+      return (m.artist || m.albumArtist || '未知艺术家') === name;
+    });
+  }
+  function fillArtistGrid(c, grid, cache, from) {
+    var per = 42;
+    var end = Math.min(cache.length, from + per);
+    var frag = document.createDocumentFragment();
+    for (var i = from; i < end; i++) frag.appendChild(artistCardEl(cache[i], i));
+    grid.appendChild(frag);
+    applyAlbumCovers(grid, cache);
+    var _retryN = 0;
+    var _retry = function () {
+      if (!grid.isConnected) return;
+      if (!grid.querySelector('.am-album-card img:not([src])')) return;
+      applyAlbumCovers(grid, cache);
+      if (++_retryN < 66) setTimeout(_retry, 120);
+    };
+    setTimeout(_retry, 80);
+    return end;
+  }
+  function renderArtistGridFromCache(c, cache) {
+    var grid = el('div', 'am-album-grid');
+    var filled = fillArtistGrid(c, grid, cache, 0);
+    c.appendChild(grid);
+    if (filled >= cache.length) return;
+    var onScroll = function () {
+      if (!grid.isConnected) { c.removeEventListener('scroll', onScroll); return; }
+      if (c.scrollTop + c.clientHeight < c.scrollHeight - 300) return;
+      filled = fillArtistGrid(c, grid, cache, filled);
+      if (filled >= cache.length) c.removeEventListener('scroll', onScroll);
+    };
+    c.addEventListener('scroll', onScroll);
+    setTimeout(onScroll, 0);
+  }
+  function renderArtistGrid(c, reuseHead) {
+    var amode = AM.artistSortMode ? AM.artistSortMode() : 'az';
+    if (!reuseHead) c.appendChild(buildViewHead('艺术家', {
+      view: 'artists',
+      search: { placeholder: '搜索艺术家' },
+      sort: { opts: ARTIST_SORT_OPTS, value: amode, key: 'amArtistSort' },
+      play: function () {   /* V5.2：播放当前列出的全部艺术家的歌曲 */
+        var out = [], cch = AM._artCache || [];
+        for (var i = 0; i < cch.length; i++) { if (cch[i] && cch[i].tracks) out = out.concat(cch[i].tracks); }
+        return out;
+      }
+    }));
+    var tracks = allTracks();
+    ensureMeta(tracks.slice(0, 400));
+    var _ak = 'artists|' + tracks.length + '|' + amode + '|' + viewQuery('artists') + '|' + (S.search || '');
+    if (AM._artCacheKey === _ak && AM._artCache) {
+      renderArtistGridFromCache(c, AM._artCache);
+      return;
+    }
+    var byArtist = {};
+    tracks.forEach(function (t) {
+      var m = trackMeta(t);
+      /* V5.2：多歌手拆分——'A/B'、'A feat. B' 这类歌曲同时归到每位歌手名下 */
+      var names = (AM.artistNames ? AM.artistNames(m) : []);
+      if (!names.length) names = [m.artist || m.albumArtist || '未知艺术家'];
+      names.forEach(function (k) {
+        if (!byArtist[k]) byArtist[k] = { name: k, tracks: [], albums: {} };
+        byArtist[k].tracks.push(t);
+        byArtist[k].albums[m.album || '未知专辑'] = 1;
+      });
+    });
+    var aq = viewQuery('artists').toLowerCase();
+    var sq = (S.search || '').toLowerCase();
+    if (aq || sq) {
+      Object.keys(byArtist).forEach(function (k) {
+        var a = byArtist[k];
+        var hitQ = !aq || k.toLowerCase().indexOf(aq) >= 0;
+        var hitS = true;
+        if (sq) {
+          hitS = k.toLowerCase().indexOf(sq) >= 0;
+          if (!hitS) {
+            for (var ti = 0; ti < a.tracks.length; ti++) {
+              var mm = trackMeta(a.tracks[ti]) || {};
+              if (((mm.title || '') + ' ' + (mm.album || '')).toLowerCase().indexOf(sq) >= 0) { hitS = true; break; }
+            }
+          }
+        }
+        if (!hitQ || !hitS) delete byArtist[k];
+      });
+    }
+    var col = AM.azCollator ? AM.azCollator() : null;
+    var keys = Object.keys(byArtist).sort(function (x, y) {
+      var a = byArtist[x], b = byArtist[y];
+      if (amode === 'countDesc') return b.tracks.length - a.tracks.length;
+      if (amode === 'countAsc') return a.tracks.length - b.tracks.length;
+      return col ? col.compare(x, y) : x.localeCompare(y);
+    });
+    var _cache = keys.map(function (k) {
+      var a = byArtist[k];
+      return { name: a.name, count: a.tracks.length, albums: Object.keys(a.albums).length, first: a.tracks[0], tracks: a.tracks };
+    });
+    AM._artCache = _cache;
+    AM._artCacheKey = _ak;
+    renderArtistGridFromCache(c, _cache);
+  }
+
   function renderAlbumGrid(c, reuseHead) {
     // V4.3.22：专辑视图头部——视图内搜索 + 排序下拉（名称/艺人/曲目数）
     var amode = AM.albumSortMode ? AM.albumSortMode() : 'az';
@@ -2665,7 +2912,12 @@
     if (!reuseHead) c.appendChild(buildViewHead('专辑', {
       view: 'albums',
       search: { placeholder: amode === 'azArtist' ? '搜索艺人' : '搜索专辑名' },
-      sort: { opts: ALBUM_SORT_OPTS, value: amode, key: 'amAlbumSort' }
+      sort: { opts: ALBUM_SORT_OPTS, value: amode, key: 'amAlbumSort' },
+      play: function () {   /* V5.2：播放当前列出的全部专辑（含搜索过滤） */
+        var out = [], cch = AM._albCache || [];
+        for (var i = 0; i < cch.length; i++) { if (cch[i] && cch[i].tracks) out = out.concat(cch[i].tracks); }
+        return out;
+      }
     }));
     var tracks = allTracks();
     ensureMeta(tracks.slice(0, 400)); // 专辑分组依赖标签，取回后自动重绘
@@ -2750,7 +3002,7 @@
     info.appendChild(el('div', 'am-pl-meta', pl.paths.length + ' 首歌曲'));
     var acts = el('div', 'am-pl-actions');
     var bPlay = el('button', 'am-btn am-btn-accent', '▶ 播放');
-    bPlay.onclick = function () { if (tracks.length) playList(tracks, 0); };
+    bPlay.onclick = function () { if (tracks.length) playAllByMode(tracks); };   // V5.2：按当前播放模式起播（随机模式随机挑一首）
     var bShuffle = el('button', 'am-btn am-btn-shuffle', '');
     bShuffle.appendChild((function () {
       var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -2765,6 +3017,9 @@
     bShuffle.appendChild(el('span', 'am-btn-label', '随机播放'));
     bShuffle.onclick = function () {
       if (!tracks.length) return;
+      /* V5.2：点「随机播放」= 把顶栏播放模式切到「列表内随机播放」，否则沿用当前模式（如全库随机）会变成全曲库随机。
+         红色「播放」键不变（按当前模式播这个列表）。 */
+      try { if (window.anniePlayMode && window.anniePlayMode.get() !== 'list-rand') window.anniePlayMode.set('list-rand'); } catch (e) { }
       playList(tracks, Math.floor(Math.random() * tracks.length));
     };
     acts.appendChild(bPlay); acts.appendChild(bShuffle);
@@ -2784,6 +3039,18 @@
      叠加专辑级缓存 + 并发限流 3 的 lazy 队列，超大曲库封面列也流畅。
      V3.1：>300 行窗口化渲染——只构建可视区 ±15 行，上下用占位行撑高度，滚动 rAF 合并。 */
   var AM_ROW_H_COVER = 52, AM_ROW_H_PLAIN = 41, AM_WINDOW_MIN = 300, AM_OVERSCAN = 15;
+  /* V5.2.1：收藏状态变了 → 刷新当前列表所有可见行的红心（顶栏 ♥ 与行内 ♥ 原来各管各的，
+     顶栏点完收藏，行里的心还是空心）。 */
+  function syncFavMarks() {
+    if (!R.content) return;
+    var rows = R.content.querySelectorAll('tr.am-tr');
+    for (var i = 0; i < rows.length; i++) {
+      var tr = rows[i], p = tr.dataset.path;
+      if (!p) continue;
+      var b = tr.querySelector('.am-c-acts .am-mini-btn:not(.am-row-more)');
+      if (b) b.classList.toggle('faved', !!(state.favorites && state.favorites.has(p)));
+    }
+  }
   function buildTrackRow(t, i, opts) {
     var m = trackMeta(t);
     var selected = S.msSel && S.msSel.has(t.path);
@@ -2834,6 +3101,8 @@
       window.mine.toggleFavorite(t.path).then(function (favs) {
         state.favorites = new Set(favs);
         bFav.classList.toggle('faved', state.favorites.has(t.path));
+        syncFavMarks();                    // V5.2.1：同一首在别处（重复行）/顶栏红心同步
+        if (AM.syncNpFav) AM.syncNpFav();
         if (S.view === 'favorites') renderView();
       });
     };
@@ -3059,20 +3328,94 @@
   /* 视图没变的重绘保持滚动位置：删除/添加曲库歌曲、收藏等操作后不再跳回顶部 */
   (function () {
     var _rv = renderView;
-    function _vkey() { return [S.view, S.albumKey || '', S.folderPath || '', S.msOn ? '1' : '0'].join('|'); }
+    function _vkey() { return [S.view, S.albumKey || '', S.artistKey || '', S.folderPath || '', S.msOn ? '1' : '0'].join('|'); }
+    /* V5.2：每个视图 key 记一份滚动位置——进专辑/艺术家详情再返回时回到原来的位置（原来回顶部） */
+    var _mem = S._viewScrollMem || (S._viewScrollMem = {});
     var _lastKey = _vkey();
+    /* V5.2：供侧栏双击回顶用（顺带把当前视图记的滚动位置清掉） */
+    var _keepSeq = 0;
+    AM.viewScrollTo = function (top, smooth) {
+      var c = R.content; if (!c) return;
+      _keepSeq++;                     /* 取消之前 renderView 还挂着的 keep 恢复重试 */
+      _mem[_vkey()] = top || 0;
+      if (c.scrollTo) c.scrollTo({ top: top || 0, behavior: smooth ? 'smooth' : 'auto' });
+      else c.scrollTop = top || 0;
+    };
+    /* ===== V5.2：视图导航历史（鼠标侧键 后退/前进） =====
+       记录每次视图状态变化（歌曲/专辑/艺术家/文件夹/播放列表…），侧键按浏览器习惯逐级返回/前进；
+       没有历史可退时按层级上移（文件夹 → 上级目录，专辑/艺术家详情 → 对应列表）。 */
+    var _histB = [], _histF = [], _histRestoring = false;
+    function _snap() { return { view: S.view, albumKey: S.albumKey || null, artistKey: S.artistKey || null, folderPath: S.folderPath || null }; }
+    function _snapKeyOf(st) { return [st.view || '', st.albumKey || '', st.artistKey || '', st.folderPath || ''].join('|'); }
+    var _lastSnap = _snap(), _lastSKey = _snapKeyOf(_lastSnap);
+    function _applySnap(st) {
+      _histRestoring = true;
+      try {
+        S.view = st.view; S.albumKey = st.albumKey; S.artistKey = st.artistKey; S.folderPath = st.folderPath;
+        try { renderSidebar(); } catch (e1) { }
+        renderView();
+      } finally { _histRestoring = false; }
+    }
+    AM.navBack = function () {
+      if (!_histB.length) {
+        /* 无历史可退：按层级上移 */
+        if (S.folderPath) {
+          var p = normP(S.folderPath).replace(/\\+$/, '');
+          var isRoot = (S.libFolders || []).some(function (f) { return normP(f).replace(/\\+$/, '').toLowerCase() === p.toLowerCase(); });
+          var parent = p.replace(/\\[^\\]+$/, '');
+          S.folderPath = (isRoot || parent === p) ? null : parent;
+          renderView(); return true;
+        }
+        if (S.view === 'albums' && S.albumKey) { S.albumKey = null; renderView(); return true; }
+        if (S.view === 'artists' && S.artistKey) { S.artistKey = null; renderView(); return true; }
+        return false;
+      }
+      var cur = _snap();
+      var prev = _histB.pop();
+      _histF.push(cur);
+      _applySnap(prev);
+      return true;
+    };
+    AM.navForward = function () {
+      if (!_histF.length) return false;
+      var cur = _snap();
+      var next = _histF.pop();
+      _histB.push(cur);
+      _applySnap(next);
+      return true;
+    };
     renderView = function () {
+      var _st = _snap(), _sk = _snapKeyOf(_st);
+      if (_sk !== _lastSKey && !_histRestoring) {
+        _histB.push(_lastSnap);
+        if (_histB.length > 60) _histB.shift();
+        _histF.length = 0;
+      }
+      _lastSKey = _sk; _lastSnap = _st;
       var key = _vkey();
       var c = R.content;
-      var keep = (c && key === _lastKey) ? c.scrollTop : -1;
+      if (c && key !== _lastKey) _mem[_lastKey] = c.scrollTop;
+      var keep = -1;
+      if (c) {
+        if (key === _lastKey) keep = c.scrollTop;
+        else if (_mem[key] > 0) keep = _mem[key];
+      }
       var out = _rv.apply(this, arguments);
       if (keep > 0 && c) {
-        c.scrollTop = keep;
-        if (S._tbl) { S._tbl.lastStart = -1; S._tbl.lastEnd = -1; renderAmWindow(); }
-        setTimeout(function () {
+        /* 网格类视图按需加载：目标位置在尚未构建的批次里时，反复对齐并触发滚动事件让它补齐 */
+        var seq = ++_keepSeq;
+        var tries = 14;
+        var apply = function () {
+          if (seq !== _keepSeq) return;   /* 已被新的滚动操作（如侧栏双击回顶）接管 */
           c.scrollTop = keep;
+          if (Math.abs(c.scrollTop - keep) > 2 && tries-- > 0) {
+            try { c.dispatchEvent(new Event('scroll')); } catch (e1) { }
+            setTimeout(apply, 110);
+          }
           if (S._tbl) { S._tbl.lastStart = -1; S._tbl.lastEnd = -1; renderAmWindow(); }
-        }, 0);
+        };
+        apply();
+        setTimeout(apply, 0);
       }
       _lastKey = key;
       return out;
@@ -3942,7 +4285,7 @@ renderView();
     };
     pop.appendChild(mrd);
     // V4.3.22：多选（歌曲/专辑详情/喜爱歌曲/播放列表视图）——进入多选模式并选中本行
-    if (S.view === 'songs' || S.view === 'favorites' || (S.view === 'albums' && S.albumKey) || S.view.indexOf('pl:') === 0) {
+    if (S.view === 'songs' || S.view === 'favorites' || (S.view === 'albums' && S.albumKey) || (S.view === 'artists' && S.artistKey) || S.view.indexOf('pl:') === 0) {
       var mms = el('button', 'am-pop-item', '☑ 多选');
       mms.onclick = function () { pop.classList.remove('on'); S.msOn = true; S.msSel = new Set([trackPath]); renderKeepScroll(); };
       pop.appendChild(mms);
@@ -4082,7 +4425,7 @@ renderView();
     if (!p) return;
     var inView = currentTracks().some(function (t) { return t.path === p; });
     if (!inView) {
-      S.view = 'songs'; S.albumKey = null; S.folderPath = null; S.search = '';
+      S.view = 'songs'; S.albumKey = null; S.artistKey = null; S.folderPath = null; S.search = '';
       renderSidebar();
     }
     renderView();
@@ -4092,6 +4435,31 @@ renderView();
 
   /* 注册到模块桥（供其他分片取用） */
   AM.build = build;
+  /* V5.2：鼠标侧键（XButton1/XButton2 → DOM button 3/4）返回/前进；
+     Windows 上 Electron 平时把它们作为 app-command 发给主进程，由 preload 的 onNavCmd 转回来。 */
+  try {
+    var _isAmNavActive = function () {
+      try { if (window.annieTheme && window.annieTheme.current) return window.annieTheme.current === 'am'; } catch (eT) { }
+      return document.documentElement.getAttribute('data-theme') === 'am';
+    };
+    document.addEventListener('mousedown', function (e) {
+      if ((e.button === 3 || e.button === 4) && _isAmNavActive()) e.preventDefault();
+    }, true);
+    if (window.mine && typeof window.mine.onNavCmd === 'function') {
+      /* 主进程 app-command 已 preventDefault，单走 onNavCmd 避免与 DOM mouseup 双触发连退两级 */
+      window.mine.onNavCmd(function (dir) {
+        if (!_isAmNavActive()) return;
+        if (dir === 'forward') { if (AM.navForward) AM.navForward(); }
+        else if (AM.navBack) AM.navBack();
+      });
+    } else {
+      document.addEventListener('mouseup', function (e) {
+        if (!_isAmNavActive()) return;
+        if (e.button === 3) { if (AM.navBack && AM.navBack()) { e.preventDefault(); e.stopPropagation(); } }
+        else if (e.button === 4) { if (AM.navForward && AM.navForward()) { e.preventDefault(); e.stopPropagation(); } }
+      }, true);
+    }
+  } catch (e0) { }
   AM.renderSidebar = renderSidebar;
   AM.renderView = renderView;
   AM.renderKeepScroll = renderKeepScroll;   // 设置项切换（如分组开关）后原地重绘，不跳滚动位置

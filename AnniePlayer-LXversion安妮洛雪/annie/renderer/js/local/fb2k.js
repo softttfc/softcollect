@@ -1419,6 +1419,10 @@
             window.__annieStreamLrcByPath[state.currentPath] = ly.lrc;
             window.__annieStreamTlyByPath = window.__annieStreamTlyByPath || {};
             window.__annieStreamTlyByPath[state.currentPath] = ly.tlyric || '';
+            window.__annieStreamLxByPath = window.__annieStreamLxByPath || {};
+            window.__annieStreamLxByPath[state.currentPath] = ly.lxlyric || '';
+            window.__annieStreamRlyByPath = window.__annieStreamRlyByPath || {};
+            window.__annieStreamRlyByPath[state.currentPath] = ly.rlyric || '';
             if (window.annieStage && window.annieStage.setLyricText) window.annieStage.setLyricText(ly.lrc, ly.tlyric); // V4.4：译文轨一并注入舞台
             try { document.dispatchEvent(new CustomEvent('annie-stream-lyric', { detail: { path: state.currentPath } })); } catch (e) { }
           }).catch(function () { });

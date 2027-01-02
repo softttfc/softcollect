@@ -263,7 +263,7 @@ async function autoLyric({ path: filePath }) {
     if (pc && pc.url) cover = pc.url;
   }
   if (lr && lr.lrc && lr.lrc.trim()) {
-    return { ok: true, lrc: lr.lrc, tlyric: lr.tlyric || '', cover, provider: best.providerLabel, score: best.score };
+    return { ok: true, lrc: lr.lrc, tlyric: lr.tlyric || '', lxlyric: lr.lxlyric || '', rlyric: lr.rlyric || '', cover, provider: best.providerLabel, score: best.score };
   }
   return { ok: false, cover }; // 歌词没拉到也把封面带回去补显
 }

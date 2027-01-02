@@ -61,6 +61,7 @@ function createTray() {
       { type: 'separator' },
       { label: '迷你模式', click: act('mini') },
       { label: '桌面歌词', click: act('dlyrics') },
+      { label: '解锁桌面歌词', click: () => { try { if (global.__annieLyricsV2) global.__annieLyricsV2.setLocked(false); } catch { } } },
       { type: 'separator' },
       { label: '退出', click: () => { global.__svlxQuitting = true; app.quit(); } },
     ];

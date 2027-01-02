@@ -101,18 +101,29 @@
 
   /* ================== 桌面歌词（主窗口侧：开关 + 歌词行转发） ================== */
   let dlyrOn = false;
+  function setDlyrOn(on) {
+    on = !!on;
+    if (on === dlyrOn) return;
+    dlyrOn = on;
+    document.dispatchEvent(new CustomEvent('annie-dlyrics-changed', { detail: { on: dlyrOn } }));
+  }
   async function toggleDlyrics(force) {
     const want = force !== undefined ? force : !dlyrOn;
     if (want === dlyrOn) return;
     const r = await window.mine.dlyricsToggle().catch(() => null);
     if (!r) return;
-    dlyrOn = !!r.shown;
-    document.dispatchEvent(new CustomEvent('annie-dlyrics-changed', { detail: { on: dlyrOn } }));
+    setDlyrOn(!!r.shown);
   }
-  window.mine.onDlyricsClosed(() => {
-    dlyrOn = false;
-    document.dispatchEvent(new CustomEvent('annie-dlyrics-changed', { detail: { on: false } }));
-  });
+  window.mine.onDlyricsClosed(() => setDlyrOn(false));
+  // v0.1.28: the V2 window may be shown/restored by the main process (startup restore, fullscreen hide/show).
+  // dlyrOn used to be renderer-local and only changed by toggleDlyrics(); after a startup restore the window was
+  // visible while dlyrOn stayed false, so the 350ms dlyrics:line push below never ran and every song showed "暂无歌词".
+  // Follow the main-process module state (push events + one initial pull).
+  function syncDlyrFromV2(s) { if (s && typeof s === 'object') setDlyrOn(!!(s.enabled && s.visible !== false)); }
+  try {
+    if (window.mine.onLyricsV2State) window.mine.onLyricsV2State(syncDlyrFromV2);
+    if (window.mine.lyricsV2State) window.mine.lyricsV2State().then(syncDlyrFromV2).catch(() => { });
+  } catch (e) { }
   // V3.5.6+：暴露给三主题入口（AM 🎤 / FB2K 视图菜单 / 设置中心歌词页）
   window.annieDlyricsToggle = toggleDlyrics;
   window.annieDlyricsOn = () => dlyrOn;
@@ -145,19 +156,49 @@
     out.sort((a, b) => a.t - b.t);
     return out;
   }
+  let lyrRaw = '', lyrTly = '', lyrRly = '', lyrLoadedFor = null, lyrLoading = false; // Lyric V2: raw lyric + translation/romaji tracks + load state
+  const lyrOnlineWord = new Map();
+  function lyrHasWordTags(text) { return /<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>|<\d+,\d+>/.test(String(text || '')); }
+  function lyrApplyOnline(real, path) {
+    const e = lyrOnlineWord.get(real); if (!e || e.state !== 'done' || !e.result) return;
+    if (lyrFor !== path) return;
+    const r = e.result;
+    // 在线逐字版优先（LX 相对格式 <起点,时长>）；没有逐字版则保留本地普通 LRC；本地无词时才用在线普通 LRC 兜底
+    if (r.lxlyric && String(r.lxlyric).trim()) { lyrRaw = String(r.lxlyric); lyrTly = String(r.tlyric || ''); lyrRly = String(r.rlyric || ''); }
+    else if (!lyrRaw && r.lrc) { lyrRaw = String(r.lrc); lyrTly = String(r.tlyric || ''); lyrRly = String(r.rlyric || ''); }
+  }
+  function lyrTryOnlineWord(real, path) {
+    if (!real || real.includes('#') || /^https?:/i.test(real) || !window.mine.matchAutoLyric) return;
+    const e = lyrOnlineWord.get(real);
+    if (e) { if (e.state === 'done') lyrApplyOnline(real, path); return; }
+    lyrOnlineWord.set(real, { state: 'pending' });
+    window.mine.matchAutoLyric(real).then(function (r) {
+      lyrOnlineWord.set(real, { state: 'done', result: (r && r.ok) ? r : null });
+      lyrApplyOnline(real, path);
+    }).catch(function () { lyrOnlineWord.set(real, { state: 'done', result: null }); });
+  }
   function lyrLoad(path) {
     lyrFor = path || null;
-    lyrLines = [];
+    lyrLines = []; lyrRaw = ''; lyrTly = ''; lyrRly = ''; lyrLoadedFor = null; lyrLoading = !!path;
     if (!path) return;
     // 流媒体（洛雪/AM在线/Qobuz）：歌词由各来源注入 __annieStreamLrcByPath 并广播 annie-stream-lyric
     const sc = window.__annieStreamLrcByPath && window.__annieStreamLrcByPath[path];
-    if (sc) { lyrLines = parseLrc(sc); return; }
+    if (sc) {
+      lyrLines = parseLrc(sc);
+      lyrRaw = String((window.__annieStreamLxByPath && window.__annieStreamLxByPath[path]) || sc || '');
+      lyrTly = String((window.__annieStreamTlyByPath && window.__annieStreamTlyByPath[path]) || '');
+      lyrRly = String((window.__annieStreamRlyByPath && window.__annieStreamRlyByPath[path]) || '');
+      lyrLoadedFor = path; lyrLoading = false; return;
+    }
     if (path.startsWith('http')) return; // 未到时等 annie-stream-lyric 事件触发重载
     const real = path.includes('#cue') ? path.slice(0, path.indexOf('#cue')) : path;
     window.mine.lyrics(real).then(r => {
       if (lyrFor !== path) return;
-      if (r && r.ok && r.text) lyrLines = parseLrc(r.text);
-    }).catch(() => { });
+      if (r && r.ok && r.text) { lyrLines = parseLrc(r.text); lyrRaw = String(r.text || ''); }
+      lyrLoadedFor = path; lyrLoading = false;
+      // 本地普通 LRC（没有逐字标签）或没有歌词：向安妮在线匹配要一份逐字版，成功自动替换给 V2
+      if (!lyrRaw || !lyrHasWordTags(lyrRaw)) lyrTryOnlineWord(real, path);
+    }).catch(() => { if (lyrFor === path) { lyrLoadedFor = path; lyrLoading = false; if (!lyrRaw) lyrTryOnlineWord(real, path); } });
   }
   // 流媒体歌词到达：命中桌面歌词当前曲目则重载（否则 http 路径永远无词）
   document.addEventListener('annie-stream-lyric', (e) => {
@@ -185,15 +226,101 @@
     lyrAbs = d.seconds || 0;
     if (state.currentPath !== lyrFor) lyrLoad(state.currentPath);
   });
+  /* 方向 A：桌面歌词封面取色调色板（按曲目异步算一次并缓存，推送 coverPalette 给 Lyric V2；开关在 V2 侧 coverColor） */
+  const dlyrPalCache = new Map(); // trackKey -> { done: bool, pal: string[]|null }
+  const DLYR_PAL_MAX = 40;
+  function dlyrPalSet(k, v) {
+    if (dlyrPalCache.has(k)) dlyrPalCache.delete(k);
+    dlyrPalCache.set(k, v);
+    while (dlyrPalCache.size > DLYR_PAL_MAX) dlyrPalCache.delete(dlyrPalCache.keys().next().value);
+  }
+  function hslToHex(h, s, l) {
+    h = ((h % 1) + 1) % 1; s = Math.max(0, Math.min(1, s)); l = Math.max(0, Math.min(1, l));
+    const hue2rgb = (p, q, t) => { if (t < 0) t += 1; if (t > 1) t -= 1; if (t < 1/6) return p + (q - p) * 6 * t; if (t < 1/2) return q; if (t < 2/3) return p + (q - p) * (2/3 - t) * 6; return p; };
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+    const r = s === 0 ? l : hue2rgb(p, q, h + 1/3), g = s === 0 ? l : hue2rgb(p, q, h), b = s === 0 ? l : hue2rgb(p, q, h - 1/3);
+    return '#' + [r, g, b].map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+  }
+  function paletteFromImageData(data) {
+    const buckets = Array.from({ length: 12 }, () => ({ w: 0, h: 0, s: 0 })); let colorful = 0, total = 0;
+    for (let i = 0; i + 3 < data.length; i += 4) {
+      if (data[i + 3] < 180) continue; total++;
+      const r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+      if (l < 0.12 || l > 0.95) continue;
+      const d = max - min, s = d === 0 ? 0 : (l > 0.5 ? d / (2 - max - min) : d / (max + min));
+      if (s < 0.12) continue; colorful++;
+      let h = 0;
+      if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6; else if (max === g) h = ((b - r) / d + 2) / 6; else h = ((r - g) / d + 4) / 6;
+      const bi = Math.floor(h * 12) % 12, w = (0.2 + s) * (1 - Math.abs(l - 0.55));
+      buckets[bi].w += w; buckets[bi].h += h * w; buckets[bi].s += s * w;
+    }
+    if (!total) return null;
+    if (colorful / total < 0.06) return ['#f6efe2', '#ecd9b8', '#d9c39c']; // 黑白封面用暖白金三阶，深色窗上清晰
+    const top = buckets.filter(b => b.w > 0).sort((a, b) => b.w - a.w);
+    const pickH = [];
+    for (const b of top) { const h = (b.h / b.w) % 1; if (pickH.every(x => { let dh = Math.abs(x - h) % 1; return Math.min(dh, 1 - dh) > 0.06; })) pickH.push(h); if (pickH.length === 3) break; }
+    const baseH = pickH[0] != null ? pickH[0] : 0.08;
+    while (pickH.length < 3) pickH.push(baseH + (pickH.length === 1 ? 0.07 : -0.07));
+    const avgS = Math.max(0.5, Math.min(0.92, (top[0].s / top[0].w) || 0.65));
+    // 三个高亮阶（用于 sungStart/sungMid/sungEnd），亮度固定在 0.64-0.74 保证透明深色窗可读
+    return [hslToHex(pickH[0], avgS, 0.68), hslToHex(pickH[1], avgS * 0.95, 0.70), hslToHex(pickH[2], avgS * 0.88, 0.74)];
+  }
+  function dlyrPaletteFromUrl(imgUrl) {
+    return new Promise((resolve) => {
+      const img = new Image(); let finished = false;
+      const finish = (pal) => { if (!finished) { finished = true; resolve(pal); } };
+      img.onload = () => {
+        try {
+          const cv = document.createElement('canvas'); cv.width = 32; cv.height = 32;
+          const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(img, 0, 0, 32, 32);
+          finish(paletteFromImageData(cx.getImageData(0, 0, 32, 32).data));
+        } catch (e) { finish(null); }
+      };
+      img.onerror = () => finish(null);
+      setTimeout(() => finish(null), 6000);
+      img.src = imgUrl;
+    });
+  }
+  function ensureDlyrPalette(path) {
+    if (!path) return null;
+    const key = path;
+    const hit = dlyrPalCache.get(key);
+    if (hit) return hit.done ? hit.pal : null;
+    dlyrPalSet(key, { done: false, pal: null });
+    const t = nowTrack(); if (!t) { dlyrPalSet(key, { done: true, pal: null }); return null; }
+    const applySrc = (src) => {
+      if (!src) { dlyrPalSet(key, { done: true, pal: null }); return; }
+      dlyrPaletteFromUrl(src).then(pal => dlyrPalSet(key, { done: true, pal }));
+    };
+    const cover = t.cover;
+    if (t.url || cover) {
+      if (cover && /^https?:\/\//i.test(cover) && window.mine.streamCoverProxy) window.mine.streamCoverProxy(cover).then(r => applySrc(r && r.url ? r.url : cover)).catch(() => applySrc(cover));
+      else applySrc(cover || null);
+    } else {
+      const mc = state.metaCache && state.metaCache.get(path);
+      if (mc && mc.cover) applySrc(mc.cover);
+      else if (window.mine.meta) window.mine.meta(path).then(m => applySrc(m && m.cover ? m.cover : null)).catch(() => applySrc(null));
+      else applySrc(null);
+    }
+    return null;
+  }
   setInterval(() => {
     if (!dlyrOn) return;
+    if (state.currentPath !== lyrFor) lyrLoad(state.currentPath);
     const l = getLyric();
     const t = state.queue[state.index];
-    // V3.5.5：附逐字时间轴与当前位置——桌面歌词窗渲染 karaoke 填充
+    const pos = window.annieLyrOff ? window.annieLyrOff.pos(state.currentPath, lyrAbs) : lyrAbs; // V3.5.15：歌词偏移
+    const palKey = lyrFor || state.currentPath || '';
+    const coverPalette = palKey ? ensureDlyrPalette(palKey) : null;
+    // V3.5.5：附逐字时间轴与当前位置；Lyric V2 另带整首原文 + 播放状态（时间轴/多行由 V2 渲染层负责）
     window.mine.dlyricsLine({
       cur: l.cur, next: l.next, title: t ? t.name.replace(/\.[^.]+$/, '') : '',
-      words: l.words, lineT: l.lineT, nextT: l.nextT,
-      pos: window.annieLyrOff ? window.annieLyrOff.pos(state.currentPath, lyrAbs) : lyrAbs, // V3.5.15：歌词偏移
+      words: l.words, lineT: l.lineT, nextT: l.nextT, pos,
+      raw: lyrRaw, tlyric: lyrTly, rlyric: lyrRly, trackId: palKey || state.currentPath || '',
+      posMs: Math.round((Number(pos) || 0) * 1000), playing: !!state.playing,
+      durationMs: Math.round((Number(state.duration) || 0) * 1000), loading: !!lyrLoading,
+      coverPalette: coverPalette || null,
     });
   }, 350);
 
@@ -483,6 +610,38 @@
     }
     else if (action === 'mini') toggleMini();
     else if (action === 'dlyrics') toggleDlyrics();
+    else if (action === 'mute') {
+      const v = $('#volume'); if (!v) return;
+      const cur = Math.max(0, Math.min(100, +v.value || 0));
+      if (cur > 0) { window.__annieHkMuteMem = cur; v.value = 0; }
+      else v.value = window.__annieHkMuteMem || 50;
+      if (v.oninput) v.oninput({ target: v });
+    }
+    else if (action === 'seekBack' || action === 'seekForward') {
+      if (typeof window.annieSeekBy === 'function') window.annieSeekBy(action === 'seekForward' ? 5 : -5);
+    }
+    else if (action === 'favorite') {
+      try {
+        if (!state.currentPath) { if (typeof proToast === 'function') proToast('当前没有正在播放的本地曲目'); return; }
+        if (state.currentStream) { if (typeof proToast === 'function') proToast('在线曲目请在顶栏点红心选择平台歌单收藏'); return; }
+        const willFav = !(state.favorites && state.favorites.has(state.currentPath));
+        toggleFavorite(state.currentPath).then(() => { if (typeof proToast === 'function') proToast(willFav ? '已加入喜爱歌曲' : '已取消喜爱'); }).catch(() => { });
+      } catch (eFav) { }
+    }
+    else if (action === 'lockLyrics') {
+      if (!window.mine.lyricsV2State || !window.mine.lyricsV2Command) return;
+      window.mine.lyricsV2State().then(s => window.mine.lyricsV2Command('set-lock', { locked: !(s && s.locked) })).catch(() => { });
+    }
+    else if (action === 'abToggle') {
+      if (window.abxSession && typeof window.abxSession.toggle === 'function') window.abxSession.toggle();
+    }
+    else if (action === 'immersion') {
+      try {
+        const AM = window.__annieAMInternal;
+        if (window.annieTheme && window.annieTheme.current === 'am' && AM && AM.toggleImmersive) AM.toggleImmersive();
+        else if (typeof proToast === 'function') proToast('沉浸模式快捷键在 AM 界面下生效');
+      } catch (eIm) { }
+    }
   });
 
   // V4.4：迷你模式下 ✕ 收进托盘时主进程已静默还原主窗口形态，渲染层同步拆掉迷你栏

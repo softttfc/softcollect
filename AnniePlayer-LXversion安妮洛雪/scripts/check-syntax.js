@@ -13,7 +13,7 @@ function walk(dir) {
     if (e.isDirectory()) {
       if (e.name === 'node_modules' || e.name === 'lx-sdk') continue; // 第三方/依赖不查
       walk(full);
-    } else if (/\.js$/.test(e.name)) files.push(full);
+    } else if (/\.(c?js)$/.test(e.name)) files.push(full);
   }
 }
 for (const r of ROOTS) if (fs.existsSync(r)) walk(r);

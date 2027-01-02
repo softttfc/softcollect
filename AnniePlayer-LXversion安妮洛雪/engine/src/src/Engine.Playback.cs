@@ -515,6 +515,114 @@ public sealed partial class Engine
         }
     }
 
+    /// <summary>A/B 音质对比同流切换（V5.2.3）：保持 mixer 与输出设备流不变，从 offsetSec 对齐起播目标文件并短淡化切换。
+    /// 盲听原则：绝不静默回退普通 Play（重建流/乱序都会毁掉对比）。条件不满足返回 ok=false + reason；
+    /// 新解码源先在局部变量中预缓冲就绪后才原子替换引擎当前源，失败时原声源 A 照常播放不受影响。</summary>
+    private object PlayAbSwitch(string path, double offsetSec, string? headers, double loudGain, double fadeSec)
+    {
+        if (_mixer is null || _backend is null || _dopActive)
+            return new { ok = false, reason = "mixer-inactive", message = "当前未使用 PCM 混音输出流（请开启「无缝播放」并退出 Native/DoP DSD 直通后再用 A/B 切换）" };
+        if (DsfReader.IsDsf(path) && _dsdMode != "pcm")
+            return new { ok = false, reason = "unsupported-dsd", message = "DSD Native/DoP 位流不支持 A/B 同流混音切换" };
+        if (!FfmpegPcmStream.IsUrl(path) && !File.Exists(path))
+            return new { ok = false, reason = "not-found", message = "文件不存在: " + path };
+
+        TrackInfo? info = GetCachedProbe(path);
+        if (info is null)
+        {
+            try { info = FfmpegPcmStream.Probe(path, headers); CacheProbe(path, info); }
+            catch (Exception ex) { return new { ok = false, reason = "probe-failed", message = "无法解析对比音源：" + ex.Message }; }
+        }
+        if (info is null) return new { ok = false, reason = "probe-failed", message = "对比音源探测结果为空" };
+
+        int gen = Interlocked.Increment(ref _playGeneration);
+        lock (_playGate)
+        {
+            if (gen != _playGeneration) return new { ok = false, reason = "superseded" };
+            var mixer = _mixer;
+            if (mixer is null || _backend is null || _dopActive)
+                return new { ok = false, reason = "mixer-inactive", message = "混音输出流已关闭，请重新起播后再试" };
+            int mixRate = mixer.WaveFormat.SampleRate, mixCh = mixer.Channels;
+            if (mixRate <= 0 || mixCh <= 0) return new { ok = false, reason = "bad-mixer", message = "混音器采样率或声道参数异常" };
+
+            double startOffset = Math.Max(0, offsetSec);
+            if (info.DurationSec > 0 && startOffset >= info.DurationSec - 0.15)
+                startOffset = Math.Max(0, info.DurationSec - 0.3);
+            bool needResample = info.SampleRate != mixRate;
+            double lg = Math.Clamp(loudGain, 0.05, 4.0);
+            double fd = Math.Clamp(fadeSec, 0, 0.5);
+
+            FfmpegPcmStream? pcm = null;
+            bool transferred = false;
+            try
+            {
+                pcm = FfmpegPcmStream.Start(path, startOffset, needResample ? mixRate : 0, mixRate, mixCh, headers, CapacityFor(info, mixRate, mixCh), _resampleHq);
+                var source = new PcmFloatSource(pcm, mixRate, mixCh) { Gain = _gain, LoudGain = (float)lg };
+                if (_eqEnabled) { source.Eq = new EqChain(mixRate, mixCh); source.Eq.Update(_eqGains); }
+                AttachVst(source); // 与 PlayCrossfade 一致：与当前链共享配置的私有实例
+                source.OnLevel += OnLevelSample;
+
+                // 预缓冲期间旧源仍在 mixer 中正常发声；未就绪前不动 _pcm/_source，失败零干扰
+                bool isUrl = FfmpegPcmStream.IsUrl(path);
+                long preTarget = (long)(mixRate * mixCh * 4 * (isUrl ? 0.5 : 0.2));
+                int budgetMs = isUrl ? 8000 : 1500;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (!pcm.EndOfStream && !pcm.Failed && pcm.QueuedBytes < preTarget && sw.ElapsedMilliseconds < budgetMs)
+                {
+                    if (gen != _playGeneration) return new { ok = false, reason = "superseded" };
+                    Thread.Sleep(10);
+                }
+                if (pcm.Failed && pcm.QueuedBytes == 0)
+                    return new { ok = false, reason = "decode-failed", message = "对比音源解码失败，已保持原声源继续播放" };
+
+                FfmpegPcmStream? oldPcm;
+                lock (_gate)
+                {
+                    if (gen != _playGeneration) return new { ok = false, reason = "superseded" };
+                    oldPcm = _pcm;
+                    _loudGain = (float)lg;
+                    _pcm = pcm; _source = source; _track = info;
+                    _offsetSec = startOffset; _decodeRate = mixRate; _ended = false; _headers = headers;
+                    _resampled = needResample;
+                    _playing = true;
+                    ApplyDspLocked();
+                }
+                transferred = true; // 所有权移交引擎 _pcm/_source
+                mixer.FadeTo(source, fd);
+                if (_streamPaused) { _streamPaused = false; _backend.Play(); }
+
+                double actualFade = Math.Max(0.03, fd);
+                _ = Task.Run(async () => { await Task.Delay((int)(actualFade * 1000) + 1500); try { oldPcm?.Dispose(); } catch { } });
+
+                _rpc.Emit("format", new
+                {
+                    sampleRate = mixRate,
+                    channels = mixCh,
+                    requestedRate = info.SampleRate,
+                    resampled = needResample,
+                    codec = info.Codec,
+                    bitDepth = info.BitDepth,
+                    backend = _backend.Kind,
+                    device = _backend.DeviceName,
+                    outFormat = $"{_backend.ActiveFormat.SampleRate}Hz/{_backend.ActiveFormat.BitsPerSample}bit",
+                    bitPerfect = !needResample && !info.Codec.Contains("dsd", StringComparison.OrdinalIgnoreCase),
+                    reason = needResample ? $"A/B 对齐重采样至 {mixRate}Hz" : "",
+                    dsdMode = _dsdMode,
+                    dop = false,
+                    abSwitch = true,
+                    crossfade = actualFade
+                });
+                _rpc.Emit("state", new { state = "playing", path });
+                _positionTimer.Change(0, 100);
+                return new { ok = true, abSwitch = true, offsetSec = startOffset, fadeSec = actualFade, resampled = needResample, sampleRate = info.SampleRate, mixRate };
+            }
+            finally
+            {
+                if (!transferred && pcm is not null) { try { pcm.Dispose(); } catch { } }
+            }
+        }
+    }
+
     private long _lastResumeAt; // V1.1.9：暂停/恢复节流时间戳（TickCount64）
 
     private object Pause()

@@ -1239,10 +1239,23 @@ async function playAt(i, offsetSec = 0) {
   state.index = i;
   state.currentPath = t.path;
   state.currentStream = null;
-  // AM：本地起播前丢弃在线「音源·音质」临时文案；随后由本曲引擎 format 事件写入真实格式
+  // V5.2：切歌不再清空格式胶囊——引擎 format 事件是「格式变化才发」，同格式的下一首不会补发，
+  // 清空后胶囊就一直消失（切歌后常见，要等格式变化或重启才回来）。
+  // V5.2.1：先用「新曲自己的标签」拼出格式（codec · 位深 · 采样率，与引擎同一格式串）立即显示；
+  // 标签缺项时才回退上一次引擎实测格式。引擎 format 事件到达后仍以引擎实测为准。
   const amBridge = window.__annieAMInternal;
   if (amBridge && amBridge.S) {
-    amBridge.S.fmt = '';
+    var _lf = (typeof amBridge.lastFmt === 'function') ? amBridge.lastFmt() : '';
+    var _sf = '';
+    try {
+      var _mm = amBridge.S.meta && amBridge.S.meta[t.path];
+      if (_mm && _mm.codec && _mm.sampleRate) {
+        _sf = String(_mm.codec).toUpperCase();
+        if (_mm.bitsPerSample) _sf += ' · ' + _mm.bitsPerSample + 'bit';
+        _sf += ' · ' + (_mm.sampleRate / 1000) + 'kHz';
+      }
+    } catch (eFmt) { _sf = ''; }
+    amBridge.S.fmt = _sf || _lf || '';
     if (amBridge.refreshBadge) amBridge.refreshBadge();
   }
   state.currentCue = t.cue ? { start: t.cue.start || 0, end: t.cue.end } : null; // Pro：CUE 分轨边界
@@ -1802,6 +1815,21 @@ $('#volume').oninput = async (e) => {
   if (window.annieStage) window.annieStage.setVolume(g);
   window.mine.saveSettings({ volume: g });
 };
+/* V5.2：经典主题音量图标悬停时滚轮上下调音量（每格 5，0–100） */
+(() => {
+  const wrap = $('#volume-wrap');
+  if (!wrap) return;
+  wrap.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) return;                 // Ctrl+滚轮留给界面缩放
+    e.preventDefault();
+    const inp = $('#volume');
+    const cur = +inp.value;
+    const nv = Math.max(0, Math.min(100, cur + (e.deltaY < 0 ? 5 : -5)));
+    if (nv === cur) return;
+    inp.value = nv;
+    inp.oninput({ target: inp });
+  }, { passive: false });
+})();
 
 /* ---------------- 设备选择 ---------------- */
 async function refreshDevices() {
@@ -1884,6 +1912,16 @@ $('#btn-max').onclick = () => window.mine.winMax();
 $('#btn-close').onclick = () => window.mine.winClose();
 
 /* ---------------- 快捷键（粒子舞台/AM 主题；FB2K 激活时由 fb2k.js 自管，此处让位避免双击/双seek） ---------------- */
+// V5.2.3：暴露全局快捷键「快进/快退 5 秒」动作入口（复用 seekPending 保护，全主题可用）
+window.annieSeekBy = function (delta) {
+  if (!state.currentPath) return;
+  const target = (state.currentCue ? state.currentCue.start : 0) + Math.max(0, state.position + delta);
+  state.seekPending = true;
+  state.seekTarget = state.currentCue ? target - state.currentCue.start : target;
+  clearTimeout(state.seekTimer);
+  state.seekTimer = setTimeout(() => { state.seekPending = false; }, 10000);
+  window.mine.engine('seek', { seconds: target }, 30000).catch(() => { state.seekPending = false; clearTimeout(state.seekTimer); });
+};
 window.addEventListener('keydown', (e) => {
   // V4.4：补 TEXTAREA / contenteditable / IME 组词排除——旧实现只排除 INPUT/SELECT，
   // AM 歌单行内重命名（contenteditable DIV）敲空格触发播放暂停、方向键变 seek
@@ -1894,14 +1932,7 @@ window.addEventListener('keydown', (e) => {
   // V1.1.5：方向键 seek 复用 seekPending 保护——旧实现直接发 seek 无保护，
   // 引擎 seek 期间旧 position 事件把进度条拉回（乱跳）
   else if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
-    const delta = e.code === 'ArrowRight' ? 5 : -5;
-    if (!state.currentPath) return;
-    const target = (state.currentCue ? state.currentCue.start : 0) + Math.max(0, state.position + delta);
-    state.seekPending = true;
-    state.seekTarget = state.currentCue ? target - state.currentCue.start : target;
-    clearTimeout(state.seekTimer);
-    state.seekTimer = setTimeout(() => { state.seekPending = false; }, 10000);
-    window.mine.engine('seek', { seconds: target }, 30000).catch(() => { state.seekPending = false; clearTimeout(state.seekTimer); });
+    window.annieSeekBy(e.code === 'ArrowRight' ? 5 : -5);
   }
   else if (e.code === 'ArrowUp') { e.preventDefault(); $('#volume').value = Math.min(100, +$('#volume').value + 5); $('#volume').oninput({ target: $('#volume') }); }
   else if (e.code === 'ArrowDown') { e.preventDefault(); $('#volume').value = Math.max(0, +$('#volume').value - 5); $('#volume').oninput({ target: $('#volume') }); }

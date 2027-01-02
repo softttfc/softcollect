@@ -19,7 +19,10 @@ AIGC:
 | `manifest.json` | 自身更新清单（version / url / sha256） | 设置 → 自身更新地址 |
 | `LXSourceForge.exe` | 主程序 | manifest 的 `url` 指向它 |
 | `libwinpthread-1.dll` | 运行库，必须与 exe 同目录 | — |
-| `merged-source-v1.6.4-lite.js` | **最新**：在 v1.6.3 基础上给酷我档补溯音接口，八档全部实测出链成功 | 洛雪「自定义源」导入 |
+| `merged-source-latest.js` | **最新（推荐订阅）**：v1.8.0-lite，A 系 + 墨澜合并，8 平台，无损档门禁覆盖 kg/kw；地址固定，内容随版本更新 | 洛雪「自定义源」订阅 |
+| `merged-source.json` | 音源自动更新清单（version / sha256 / size / url / releaseUrl） | 订阅校验用 |
+| `merged-source-v1.8.0-lite.js` | 版本化归档，与当前 latest 同内容（酷我溯音通道 + 门禁修复） | 固定版本导入 |
+| `merged-source-v1.6.4-lite.js` | 旧版：在 v1.6.3 基础上给酷我档补溯音接口 | 仅供回退 |
 | `merged-source-v1.6.3-lite.js` | 稳定版：去更新版合并音源，7 源聚合五平台，含出口短片段门禁 | 洛雪「自定义源」导入 |
 | `merged-source-v1.6.2-lite.js` | 旧版（无出口门禁，酷我 320k 可能出 11 秒试听链） | 仅供回退 |
 
@@ -37,10 +40,22 @@ https://raw.githubusercontent.com/pojianhuaidao/LX-yinyuan-jianyanqi/main/LXSour
 https://raw.githubusercontent.com/pojianhuaidao/LX-yinyuan-jianyanqi/main/LXSourceForge/manifest.json
 ```
 
-洛雪在线音源导入链接（v1.6.4，最新）：
+洛雪在线音源订阅链接（v1.8.0，推荐，地址固定、内容自动随版本更新）：
 
 ```
-https://raw.githubusercontent.com/pojianhuaidao/LX-yinyuan-jianyanqi/main/LXSourceForge/merged-source-v1.6.4-lite.js
+https://raw.githubusercontent.com/pojianhuaidao/LX-yinyuan-jianyanqi/main/LXSourceForge/merged-source-latest.js
+```
+
+音源自动更新清单（版本 / sha256 / 体积 / Release 地址）：
+
+```
+https://raw.githubusercontent.com/pojianhuaidao/LX-yinyuan-jianyanqi/main/LXSourceForge/merged-source.json
+```
+
+jsDelivr 备源（`@main` 有缓存，需即时生效时把 `@main` 换成 tag 或提交哈希）：
+
+```
+https://cdn.jsdelivr.net/gh/pojianhuaidao/LX-yinyuan-jianyanqi@main/LXSourceForge/merged-source-latest.js
 ```
 
 v1.6.3（稳定版）：
@@ -104,6 +119,17 @@ v1.2.0 变更：
 - 新增**出口短片段门禁**：所有 musicUrl 出链统一按 `max(128KB, 时长秒数 × 3000)` 复核长度，HEAD 无长度时用 `Range: bytes=0-15` 取 `Content-Range` 总长；判定为试听片段即拒绝，交洛雪按分档降级。修复酷我 320k 返回 `car-*.kuwo.cn` 11 秒 / 0.18MB 试听链的问题。
 - 实测（同一首歌，真实 ID 取链 + Range 校验魔数与总长）：网易 FLAC 30.17MB / 320k 10.64MB；QQ FLAC 52.83MB / 320k 10.29MB / 128k 4.12MB；酷我 FLAC 52.83MB / 128k OGG 9.85MB，320k 被门禁拒绝；酷狗 FLAC 30.17MB / 320k 10.29MB / 128k 4.12MB。
 - 已知边界：酷我 320k 上游目前只发试听，故该档会失败并由洛雪降级，属接口能力问题。
+
+## 合并音源 v1.8.0-lite（自动更新版）
+
+文件：`merged-source-latest.js`（= `merged-source-v1.8.0-lite.js`），976,657 字节，无 BOM，sha256 `dc279a8bb949cd3f93663a122b2497a93647a2c85171a8c6a9a6076cade70553`。
+
+- 基线：v1.6.3-lite（A 系）+ 墨澜 v2.5.1（B 系），并合入上游 v1.6.4 的酷我补丁。
+- 8 平台：`wy` `tx` `kw` `kg` `mg` `qs` `joox` `local`；`tx`/`kg`/`mg`/`qs`/`joox` 墨澜优先，`kw`/`wy` A 系优先，全部通道去更新，加载期请求 0。
+- 酷我无损档补齐：走酷我官方 `kw-er.kuwo.cn` 的 `F000…` 直链，实测真 fLaC 55,397,039 字节 / HTTP 206。
+- 无损档门禁扩展至 `kg` + `kw`，并修复探测请求缺 UA 导致被 CDN 403、门禁被「无法判断」放行的问题。
+- 自动更新：订阅 `merged-source-latest.js` 即可，脚本内 `@version` 递增会触发洛雪更新提示；`merged-source.json` 记录版本与 sha256；`.github/workflows/sync-merged-source.yml` 在 latest 变更后自动重算 sha256、更新清单并发 Release。
+- 实测细节见 `docs/合并音源-v1.8.0-实测报告.md`。
 
 ## 注意
 

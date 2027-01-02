@@ -9,7 +9,7 @@
 
 - ✅ **入口在 `src/App.swift`**（`AppDelegate.applicationDidFinishLaunching`）。启动顺序：菜单栏图标 → 创建 webView → 启动服务。`src/App.swift:388`
 - ✅ **JS ↔ Swift 桥在 `src/Bridge.swift`**，方法名清单在 `Bridge.allMethods`（327 个），注入脚本模板在 `injectJS`。`src/Bridge.swift:160`
-- ✅ **注入模板会自动为每个 `on*` 方法生成 `__emit_<name>` 通道**。Swift 推送事件给前端必须用 `window.mine.__emit_onXxx(payload)`，不要自己造 `window.__xxxEmit`（会被覆盖）。`src/Bridge.swift:147`
+- ✅ **注入模板会自动为每个 `on*` 方法生成 `__emit_<name>` 通道**。普通桥事件使用 `window.mine.__emit_onXxx(payload)`；但 1.0.3 起分析、扫描与流下载进度是例外，必须对齐前端实际监听：`window.__analyzeEmit` / `window.__scanEvent` / `onStreamDownloadProgress`（mac-1.0.3 / mac-lite `c0729af`，`src/SourceAPI.swift:137,166`、`src/LibraryScanner.swift:20,42`、`src/LibraryStore.swift:196-199`）。
 - ✅ **LocalServer 是单例**（`init` 私有），用 `LocalServer.shared`，端口在 `start(rootDir:)` 后才有值。`src/LocalServer.swift:14`
 
 ### 音频
@@ -95,3 +95,18 @@ swiftc -O -parse-as-library -target arm64-apple-macosx15.0 -o /tmp/annie src/*.s
 ```
 
 ⚠️ **`build-dmg.sh` 会从 `安妮播放器.app` 模板复制**，`Info.plist` 里的版本号需要单独改（脚本会自动确保 `CFBundleIconFile`）。
+
+### 1.0.3 交付包静态核验（2026-11-09，Windows 侧）
+
+- ✅ Lite 1.0.3 的 DMG / ZIP 内 App 逐文件 SHA256 一致；`AnnieMac` 为 x86_64 + arm64 Universal，`LSMinimumSystemVersion=13.0`，包内无 `deps` / `lima`。产物：`AnniePlayer-Lite-1.0.3.dmg`、`annie-player-lite-macos-1.0.3.zip`。
+- ✅ 完整版 1.0.3 主程序为 arm64、`LSMinimumSystemVersion=15.0`；QEMU 为 arm64，Ubuntu 镜像为 QCOW2，wrapper-pkg 109 个文件，未夹带运行态 `data.img`。
+- 🔍 **Lima 2.2.1 官方 Darwin-arm64 与完整版随包 `limactl` 的 Mach-O `LC_BUILD_VERSION` 均标记 minOS 26.0**，与主程序 macOS 15+ 不同；不影响主程序 / Lite，但 Apple Music 虚拟机在 macOS 15 的实际兼容性需在 Mac 实机确认。Windows 侧无法验证 GUI 启动、Gatekeeper 与公证。
+
+### 1.0.4 交付包静态核验（2026-11-10，Windows 侧）
+
+- ✅ `annie-player-macos-arm64-1.0.4.dmg` 781,219,310 bytes，SHA256 `A7BC387D0BA1745033A5C23EC8D6F8804366CB4D6371625BED9AA863385D78C9`；7-Zip 完整解包 532 文件无错误。`Info.plist` 的 CFBundleShortVersionString / CFBundleVersion 均 1.0.4，LSMinimumSystemVersion=15.0，主程序 arm64。
+- ✅ 1.0.3 的 Lima minOS 26 缺口已实际修复：`Resources/lima/limactl` 的 LC_BUILD_VERSION=minOS 15.0；28 个 QEMU dylib 全为 minOS 15.0，qemu-system-x86_64 为 minOS 14.0（兼容 15+）。全包 33 个 Mach-O 扫描无 >15.0 残留。
+- ✅ 新增 `Resources/share/lima/lima-guestagent.Linux-aarch64.gz`，gzip 可完整解压，内部为 ELF AArch64（e_machine=183），解压后 19,660,962 bytes。
+- ✅ CodeResources files2 共 528 项逐项 SHA256 复核零错误；新 `AppIcon.icns` SHA256 `7d3b0afe…ab2473`，与仓库旧图标不同，确认已更换。包内另带 `AppIcon.icns.bak`（旧图标备份，非功能问题，后续构建可清理）。
+- ✅ Lite 1.0.3 新交付 DMG/ZIP 与当前 GitHub Release 内容 SHA256 完全一致（DMG `FAC465F1…A979C`，ZIP `1F0EC60C…60D82`），只是文件名大小写/规范差异，无需替换二进制。
+- 🔍 仍需 macOS 15 / 26 真机验证 Apple Music 登录、搜索、播放、下载与退出无残留进程；Windows 静态核验不能证明 Gatekeeper、公证和 Lima 实际运行。核验时远程尚无 mac-1.0.4 分支或 mac-v1.0.4 tag，发布前需对齐源码/构建脚本与更新日志。

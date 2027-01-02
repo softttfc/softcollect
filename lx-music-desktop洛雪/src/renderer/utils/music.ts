@@ -1,7 +1,7 @@
 import { checkPath, joinPath, extname, basename, readFile, getFileStats } from '@common/utils/nodejs'
 import { formatPlayTime } from '@common/utils/common'
 import { decodeKrc } from '@common/utils/lyricUtils/kg'
-import { type IAudioMetadata } from 'music-metadata/node'
+import { type IAudioMetadata } from 'music-metadata'
 
 export const checkDownloadFileAvailable = async(musicInfo: LX.Download.ListItem, savePath: string): Promise<boolean> => {
   return musicInfo.isComplate && !/\.ape$/.test(musicInfo.metadata.fileName) &&
@@ -54,6 +54,27 @@ export const getMusicFilePath = async(musicInfo: LX.Music.MusicInfo | LX.Downloa
   return ''
 }
 
+const SINGERS_RXP = /[、&;；/,，|]/
+/**
+ * 歌手名称格式化
+ * @param name 歌手名称，可能包含多个歌手，用 / ; , 等分隔
+ * @returns
+ */
+const singerFormat = (name: string) => {
+  if (!name) return ''
+  return SINGERS_RXP.test(name)
+    ? name
+      .split(SINGERS_RXP)
+      .map((s) => s.trim())
+      .filter((s) => s)
+      .join('、')
+    : name || ''
+}
+const getArtist = (metadata: IAudioMetadata) => {
+  const artists = metadata.common.getArtists() ?? []
+  return artists.length ? singerFormat(artists.join(';')) : ''
+}
+
 /**
  * 创建本地音乐信息对象
  * @param path 文件路径
@@ -61,7 +82,7 @@ export const getMusicFilePath = async(musicInfo: LX.Music.MusicInfo | LX.Downloa
  */
 export const createLocalMusicInfo = async(path: string): Promise<LX.Music.MusicInfoLocal | null> => {
   if (!await checkPath(path)) return null
-  const { parseFile } = await import('music-metadata/node')
+  const { parseFile } = await import('music-metadata')
 
   let metadata
   try {
@@ -75,7 +96,7 @@ export const createLocalMusicInfo = async(path: string): Promise<LX.Music.MusicI
   let ext = extname(path)
   // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
   let name = (metadata.common.title || basename(path, ext)).trim()
-  let singer = metadata.common.artists?.length ? metadata.common.artists.map(a => a.trim()).join('、') : ''
+  let singer = getArtist(metadata)
   let interval = metadata.format.duration ? formatPlayTime(metadata.format.duration) : ''
   let albumName = metadata.common.album?.trim() ?? ''
 
@@ -106,7 +127,7 @@ const getFileMetadata = async(path: string) => {
   if (prevFileInfo.path == path) return prevFileInfo.promise
   prevFileInfo.path = path
   return prevFileInfo.promise = checkPath(path).then(async(isExist) => {
-    return isExist ? import('music-metadata/node').then(async({ parseFile }) => parseFile(path)).catch(err => {
+    return isExist ? import('music-metadata').then(async({ parseFile }) => parseFile(path)).catch(err => {
       console.log(err)
       return null
     }) : null
@@ -126,7 +147,7 @@ export const getLocalMusicFilePic = async(path: string) => {
   if (stats) return picPath
   const metadata = await getFileMetadata(path)
   if (!metadata) return null
-  const { selectCover } = await import('music-metadata/node')
+  const { selectCover } = await import('music-metadata')
   return selectCover(metadata.common.picture)
 }
 

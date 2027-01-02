@@ -129,6 +129,8 @@ public sealed partial class Engine
 
             "play.crossfade" => PlayCrossfade(Req(p, "path"), p["headers"]?.GetValue<string>(), p["loudGain"]?.GetValue<double>() ?? 1.0),
 
+            "play.abSwitch" => PlayAbSwitch(Req(p, "path"), p["offsetSec"]?.GetValue<double>() ?? 0, p["headers"]?.GetValue<string>(), p["loudGain"]?.GetValue<double>() ?? 1.0, p["fadeSec"]?.GetValue<double>() ?? 0.05),
+
             "pause" => Pause(),
             "resume" => Resume(),
             // V1.1.5：stop 递增播放代际——旧实现 StopAll 不碰 _playGeneration，

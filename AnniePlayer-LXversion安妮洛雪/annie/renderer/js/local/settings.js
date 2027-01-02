@@ -27,6 +27,8 @@
     amSongGroup: false,     // 歌曲列表按专辑分组（连续块；默认平铺）——分组表头依赖此开关
     amFavSort: 'az',        // V4.3.22：AM 喜爱歌曲视图排序（选项同歌曲视图）
     amAlbumSort: 'az',      // V4.3.22：AM 专辑视图排序 az|azArtist|countDesc|countAsc
+    amArtistSort: 'az',     // V5.2：AM 艺术家视图排序 az|countDesc|countAsc
+    amArtistDetailSort: 'album', // V5.2：AM 艺术家详情页曲目排序 album(按专辑顺序)|az|name|durDesc|durAsc
     amAlbumDetailSort: 'release', // V4.4.3：AM 专辑详情页曲目排序 release(按发布碟号/曲目号)|az|azArtist|name|durDesc|durAsc
     amPlSort: 'default',      // V4.4.6：AM 播放列表排序 default(原始顺序)|azArtist(演唱者 A–Z)
     amSplSort: 'default',     // V4.4.6：AM 在线歌单/收藏歌单详情排序 default(平台原始顺序)|azArtist(演唱者 A–Z)
@@ -52,7 +54,8 @@
     saveLrc: true,         // 下载时在目录生成旁挂 .lrc 歌词文件（嵌入标签始终做）
     saveCover: true,        // 下载时在目录生成封面图片文件（嵌入标签始终做）
     closeToTray: false,      // V3.5.9：关闭主窗口后驻留系统托盘（默认关=关窗即退出，保证更新顺利安装）
-    accent: 'default',       // V3.5.17：强调色（default=主题原色；AM/粒子舞台生效）
+    accent: 'default',       // V3.5.17：强调色（default=主题原色；AM/粒子舞台生效；custom=自定义取色）
+    accentCustom: '#fa2d55', // V5.2.3：自定义强调色（accent==='custom' 时生效，亮副色自动混白派生）
     amViz: true,              // V3.5.17：AM 主题底部实时频谱条
     amVizColor: 'cover',      // V4.3.17：频谱条配色 cover|coverMulti|rainbow|heat|accent
     amLRBar: 'on',            // V4.4.7（PR#6）：信息面板电平条 on|off
@@ -71,20 +74,26 @@
     azure:   { name: '天际蓝', a: '#3b82f6', b: '#60a5fa' },
     violet:  { name: '罗兰紫', a: '#8b5cf6', b: '#a78bfa' }
   };
+  function isHex6(v) { return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v); }
+  function mixWhiteHex(hex, ratio) {
+    var n = parseInt(hex.slice(1), 16), r = ratio || 0.24;
+    return '#' + [((n >> 16) & 255), ((n >> 8) & 255), (n & 255)].map(function (c) { return Math.round(c + (255 - c) * r).toString(16).padStart(2, '0'); }).join('');
+  }
   function applyAccent() {
     var de = document.documentElement;
     var amRoot = document.getElementById('am-root'); // --am-accent 定义在 #am-root 上，元素级定义优先于继承，须直设
     var key = ui.accent || 'default';
-    var preset = ACCENTS[key] || ACCENTS.default;
+    var preset = key === 'custom' ? { a: (isHex6(ui.accentCustom) ? ui.accentCustom : '#fa2d55'), b: '' } : (ACCENTS[key] || ACCENTS.default);
     if (!preset.a) { // 默认：清除覆盖，回主题原色
       ['--am-accent', '--am-accent-2', '--accent', '--glow'].forEach(function (v) { de.style.removeProperty(v); if (amRoot) amRoot.style.removeProperty(v); });
       return;
     }
+    var bVal = preset.b || mixWhiteHex(preset.a, 0.24);
     de.style.setProperty('--am-accent', preset.a);
-    de.style.setProperty('--am-accent-2', preset.b);
+    de.style.setProperty('--am-accent-2', bVal);
     de.style.setProperty('--accent', preset.a);
-    de.style.setProperty('--glow', preset.b);
-    if (amRoot) { amRoot.style.setProperty('--am-accent', preset.a); amRoot.style.setProperty('--am-accent-2', preset.b); }
+    de.style.setProperty('--glow', bVal);
+    if (amRoot) { amRoot.style.setProperty('--am-accent', preset.a); amRoot.style.setProperty('--am-accent-2', bVal); }
   }
   var ui = Object.assign({}, DEFAULTS);
   var saveTimer = null;
@@ -608,17 +617,154 @@
     var sHk = section(pgGeneral, '全局快捷键');
     var hkRow = markItem(el('label', 'set-check'), '全局快捷键 媒体键 后台播放 global hotkey media keys');
     var hkInput = document.createElement('input');
-    hkInput.type = 'checkbox';
+    hkInput.type = 'checkbox'; hkInput.id = 'hk-master-toggle';
     hkRow.appendChild(hkInput);
     hkRow.appendChild(el('span', '', '启用全局快捷键（软件在后台/最小化时也能控制播放）'));
     sHk.appendChild(hkRow);
-    sHk.appendChild(el('div', 'set-hint', '播放/暂停 Ctrl+Alt+Space · 上一首/下一首 Ctrl+Alt+←/→ · 音量 Ctrl+Alt+↑/↓；支持键盘媒体键。任务栏图标悬停也有播放控制按钮。'));
-    if (window.mine.hotkeysGet) {
-      window.mine.hotkeysGet().then(function (on) { hkInput.checked = !!on; }).catch(function () { });
+    /* ---------- V5.2.3：全局快捷键可视化自定义（录制/冲突检测/占用提示/恢复默认） ---------- */
+    (function buildHotkeyEditor() {
+      var hkState = null;
+      var hkTip = el('div', 'set-hint', '点击右侧键位按钮后按下新组合（Esc 取消、Backspace/Delete 清空）。字母/数字/方向键需搭配 Ctrl 或 Alt（仅 Shift 不算，防打字误触）；F1–F24 与媒体键可单键使用。');
+      var barRow = el('div'); barRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0;flex-wrap:wrap';
+      var hkMsg = el('span', 'set-val hk-msg', ''); hkMsg.style.cssText = 'font-size:12px;flex:1 1 240px;min-width:180px';
+      var btnResetHk = el('button', 'btn-ghost', '恢复默认快捷键');
+      barRow.appendChild(hkMsg); barRow.appendChild(btnResetHk);
+      var listWrap = el('div');
+      sHk.appendChild(hkTip); sHk.appendChild(barRow); sHk.appendChild(listWrap);
+
+      function hkFeedback(text, kind) {
+        hkMsg.textContent = text || '';
+        hkMsg.style.color = kind === 'err' ? '#ff6b6b' : (kind === 'ok' ? '#3ddc97' : 'var(--am-text-2, rgba(160,170,190,.9))');
+      }
+      function fmtAcc(acc) {
+        if (!acc) return '未绑定';
+        if (acc === 'MediaPlayPause') return '⏯ 媒体播放键';
+        if (acc === 'MediaNextTrack') return '⏭ 媒体下一曲';
+        if (acc === 'MediaPreviousTrack') return '⏮ 媒体上一曲';
+        if (acc === 'MediaStop') return '⏹ 媒体停止';
+        return acc;
+      }
+      var stopActiveRec = null;
+      function cancelActiveRec(silent, keepLabel) {
+        if (stopActiveRec) { var f = stopActiveRec; stopActiveRec = null; f(!!silent, !!keepLabel); }
+      }
+      function evToAccCandidate(e) {
+        var key = e.key || '';
+        if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock'].indexOf(key) >= 0) return '';
+        if (key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) return '__ESC__';
+        if ((key === 'Backspace' || key === 'Delete') && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) return '__CLEAR__';
+        var mods = [];
+        if (e.ctrlKey) mods.push('Ctrl');
+        if (e.altKey) mods.push('Alt');
+        if (e.shiftKey) mods.push('Shift');
+        if (e.metaKey) mods.push('Super');
+        var main = null;
+        if (key === 'MediaPlayPause') main = 'MediaPlayPause';
+        else if (key === 'MediaTrackNext') main = 'MediaNextTrack';
+        else if (key === 'MediaTrackPrevious') main = 'MediaPreviousTrack';
+        else if (key === 'MediaStop') main = 'MediaStop';
+        else if (key === ' ' || key === 'Spacebar') main = 'Space';
+        else if (key === 'ArrowUp') main = 'Up';
+        else if (key === 'ArrowDown') main = 'Down';
+        else if (key === 'ArrowLeft') main = 'Left';
+        else if (key === 'ArrowRight') main = 'Right';
+        else if (/^F\d{1,2}$/.test(key)) main = key;
+        else if (key.length === 1) main = key.toUpperCase();
+        else main = key; // 交给主进程 parseAccelerator 校验并给中文原因
+        return mods.concat([main]).join('+');
+      }
+      function startRec(btn, actionId, slotIdx) {
+        cancelActiveRec(true);
+        var done = false;
+        function cleanup(silent, keepLabel) {
+          if (done) return; done = true;
+          window.removeEventListener('keydown', onKey, true);
+          window.removeEventListener('blur', onBlur, true);
+          btn.style.borderColor = ''; btn.style.background = '';
+          if (silent && !keepLabel) btn.textContent = fmtAcc(currentSlotAcc(actionId, slotIdx));
+        }
+        stopActiveRec = cleanup;
+        function currentSlotAcc(aid, si) {
+          if (!hkState || !hkState.bindings || !hkState.bindings[aid]) return '';
+          return hkState.bindings[aid][si] || '';
+        }
+        btn.style.borderColor = 'var(--am-accent, #fa2d55)'; btn.style.background = 'rgba(250,45,85,.14)';
+        btn.textContent = '按下快捷键…';
+        try { btn.focus(); } catch (eF) { }
+        function onBlur() { cancelActiveRec(true); }
+        function onKey(e) {
+          e.preventDefault(); e.stopPropagation();
+          var cand = evToAccCandidate(e);
+          if (cand === '') { // 纯修饰键按住期间实时预览
+            var pre = []; if (e.ctrlKey) pre.push('Ctrl'); if (e.altKey) pre.push('Alt'); if (e.shiftKey) pre.push('Shift'); if (e.metaKey) pre.push('Super');
+            btn.textContent = pre.length ? pre.join('+') + '+…' : '按下快捷键…';
+            return;
+          }
+          cancelActiveRec(true, cand !== '__ESC__');
+          if (cand === '__ESC__') { btn.textContent = fmtAcc(currentSlotAcc(actionId, slotIdx)); hkFeedback('已取消本次改键', ''); return; }
+          var nextAcc = cand === '__CLEAR__' ? '' : cand;
+          btn.textContent = nextAcc ? nextAcc : '未绑定';
+          hkFeedback('正在保存快捷键…', '');
+          window.mine.hotkeysSetBinding(actionId, slotIdx, nextAcc).then(function (r) {
+            if (!r || !r.ok) { hkFeedback((r && r.error) || '快捷键保存失败', 'err'); loadState(); return; }
+            hkState = r.state; hkInput.checked = !!hkState.enabled;
+            renderList();
+            if (nextAcc && hkState.failed.indexOf(nextAcc) >= 0) hkFeedback('已保存，但 ' + nextAcc + ' 当前被系统或其他软件占用（见下方标红项）', 'err');
+            else hkFeedback(nextAcc === '' ? '已清空该快捷键槽位' : ('快捷键已更新：' + fmtAcc(nextAcc)), 'ok');
+          }).catch(function (err) { hkFeedback('设置失败：' + String(err), 'err'); loadState(); });
+        }
+        window.addEventListener('keydown', onKey, true);
+        window.addEventListener('blur', onBlur, true);
+      }
+      function renderList() {
+        if (!hkState) return;
+        cancelActiveRec(true);
+        listWrap.innerHTML = '';
+        if (!hkState.enabled) hkFeedback('总开关当前关闭，修改后的绑定已保存，将在重新启用后生效。', '');
+        else if (hkState.failed && hkState.failed.length) hkFeedback('有 ' + hkState.failed.length + ' 个快捷键注册失败（已被其他软件或系统占用，见下方标红）：' + hkState.failed.join('、'), 'err');
+        (hkState.actions || []).forEach(function (act) {
+          var row = markItem(el('div', 'set-row'), '快捷键 ' + act.label + ' hotkey ' + act.id);
+          row.dataset.hkAction = act.id;
+          row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap';
+          var lab = el('div'); lab.appendChild(el('div', '', act.label));
+          if (act.hint) { var h = el('div', 'set-hint', act.hint); h.style.fontSize = '11px'; lab.appendChild(h); }
+          var ctl = el('div'); ctl.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end';
+          var slots = (hkState.bindings && hkState.bindings[act.id]) || ['', ''];
+          for (var s = 0; s < 2; s++) {
+            (function (slotIdx) {
+              var acc = slots[slotIdx] || '';
+              var isFailed = !!acc && hkState.failed && hkState.failed.indexOf(acc) >= 0;
+              var b = el('button', 'btn-ghost', fmtAcc(acc) + (isFailed ? '（被占用）' : ''));
+              b.dataset.hkSlot = String(slotIdx);
+              b.style.cssText = 'min-width:148px;font-family:Consolas,"Microsoft YaHei UI",monospace;font-size:12px' + (isFailed ? ';border-color:#ff5a5a;color:#ff7b7b' : '');
+              b.title = acc ? (acc + '（点击修改，退格清空）') : '点击后按下新快捷键（Esc 取消，退格清空）';
+              b.onclick = function (ev) { ev.preventDefault(); startRec(b, act.id, slotIdx); };
+              ctl.appendChild(b);
+            })(s);
+          }
+          row.appendChild(lab); row.appendChild(ctl); listWrap.appendChild(row);
+        });
+      }
+      function loadState() {
+        if (!window.mine || !window.mine.hotkeysGetState) return;
+        window.mine.hotkeysGetState().then(function (st) { hkState = st; hkInput.checked = !!st.enabled; renderList(); }).catch(function () { });
+      }
       hkInput.onchange = function () {
-        window.mine.hotkeysSetEnabled(hkInput.checked).catch(function () { });
+        if (!window.mine.hotkeysSetEnabled) return;
+        cancelActiveRec(true);
+        window.mine.hotkeysSetEnabled(hkInput.checked).then(function (on) { hkInput.checked = !!on; loadState(); }).catch(function () { loadState(); });
       };
-    } else hkInput.disabled = true;
+      btnResetHk.onclick = function () {
+        if (!window.mine.hotkeysReset) return;
+        cancelActiveRec(true);
+        window.mine.hotkeysReset().then(function (st) { hkState = st; renderList(); hkFeedback('已恢复默认快捷键', 'ok'); }).catch(function () { });
+      };
+      loadState();
+      if (window.mine.hotkeysGet) {
+        window.mine.hotkeysGet().then(function (on) { hkInput.checked = !!on; }).catch(function () { });
+      } else hkInput.disabled = true;
+      onOpenHooks.push(function () { cancelActiveRec(true); loadState(); });
+    })();
 
     // —— V4.3.12：局域网手机遥控（脑暴 9.1） ——
     var sRm = section(pgGeneral, '手机遥控');
@@ -698,6 +844,17 @@
     accLab.appendChild(el('div', 'set-hint', '按钮/进度条/选中高亮的颜色；作用于 AM、粒子舞台与 FB2K 主题（默认=各主题原色）'));
     var accWrap = el('div', 'set-ctrl'); accWrap.style.gap = '8px'; accWrap.style.flexWrap = 'wrap';
     var accSwatches = [];
+    var swCustom = null, accColorInput = null;
+    function syncAccSwatches() {
+      var cur = ui.accent || 'default';
+      accSwatches.forEach(function (x) { x.classList.toggle('on', x.dataset.acc === cur); });
+      var ca = isHex6(ui.accentCustom) ? ui.accentCustom : '#fa2d55';
+      if (swCustom) {
+        swCustom.style.background = 'linear-gradient(135deg,' + ca + ',' + mixWhiteHex(ca, 0.24) + ')';
+        swCustom.classList.toggle('on', cur === 'custom');
+      }
+      if (accColorInput && document.activeElement !== accColorInput) accColorInput.value = ca;
+    }
     Object.keys(ACCENTS).forEach(function (k) {
       var sw = el('button', 'acc-sw');
       sw.title = ACCENTS[k].name;
@@ -711,13 +868,99 @@
       sw.onclick = function () {
         ui.accent = k; save();
         applyAccent();
-        accSwatches.forEach(function (x) { x.classList.toggle('on', x.dataset.acc === k); });
+        syncAccSwatches();
       };
       accSwatches.push(sw); accWrap.appendChild(sw);
     });
-    accSwatches.forEach(function (x) { x.classList.toggle('on', x.dataset.acc === (ui.accent || 'default')); });
+    /* V5.2.3：自定义强调色色块（内嵌隐形取色盘：点击圆块即弹系统取色器，亮副色自动混白派生） */
+    swCustom = el('div', 'acc-sw');
+    swCustom.dataset.acc = 'custom'; swCustom.title = '自定义强调色（点击打开系统取色盘）';
+    swCustom.style.position = 'relative'; swCustom.style.overflow = 'hidden'; swCustom.style.cursor = 'pointer';
+    accColorInput = document.createElement('input'); accColorInput.type = 'color'; accColorInput.title = '自定义强调色取色器';
+    accColorInput.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0;border:none';
+    var _accColorT = null;
+    accColorInput.oninput = function () {
+      clearTimeout(_accColorT);
+      _accColorT = setTimeout(function () {
+        ui.accentCustom = accColorInput.value; ui.accent = 'custom'; save(); applyAccent(); syncAccSwatches();
+      }, 80);
+    };
+    swCustom.appendChild(accColorInput);
+    accWrap.appendChild(swCustom);
+    syncAccSwatches();
     accRow.appendChild(accLab); accRow.appendChild(accWrap);
     s5.appendChild(accRow);
+
+    /* ---------- V5.2.3：外观分享包 .annietheme（导出/导入整套外观参数） ---------- */
+    (function buildThemePackRows() {
+      var TP_VINYL_KEYS = ['cover', 'scale', 'op', 'speed', 'pos', 'hole'];
+      var TP_LS_MAP = {
+        scale: 'annieplayer.am.lyrscale', lineHeight: 'annieplayer.am.lyrlh', wordLimit: 'annieplayer.am.lyrwordlimit',
+        immScale: 'annieplayer.imm.lyrscale', immLineHeight: 'annieplayer.imm.lyrlh', immWordLimit: 'annieplayer.imm.lyrwordlimit'
+      };
+      function lsStr(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+      function lsNumDef(k, def) { var v = parseFloat(lsStr(k)); return isFinite(v) ? v : def; }
+      function collectLocal() {
+        var amScale = lsNumDef('annieplayer.am.lyrscale', 1), amLh = lsNumDef('annieplayer.am.lyrlh', 1.45);
+        return {
+          ui: Object.assign({}, ui),
+          vinyl: { cover: lsNumDef('annieplayer.am.vinyl.cover', 73), scale: lsNumDef('annieplayer.am.vinyl.scale', 1), op: lsNumDef('annieplayer.am.vinyl.op', 1), speed: lsNumDef('annieplayer.am.vinyl.speed', 18), pos: lsStr('annieplayer.am.vinyl.pos') || 'center', hole: lsStr('annieplayer.am.vinyl.hole') || '1' },
+          amLyric: { scale: amScale, lineHeight: amLh, wordLimit: lsNumDef('annieplayer.am.lyrwordlimit', 0), immScale: lsNumDef('annieplayer.imm.lyrscale', amScale), immLineHeight: lsNumDef('annieplayer.imm.lyrlh', amLh), immWordLimit: lsNumDef('annieplayer.imm.lyrwordlimit', 0) }
+        };
+      }
+      function applyLocalPack(pack) {
+        if (!pack || typeof pack !== 'object') return;
+        var u = pack.ui || {};
+        Object.keys(u).forEach(function (k) { ui[k] = u[k]; });
+        save(); applyAll(); syncAccSwatches();
+        try { s5.querySelectorAll('[data-palette]').forEach(function (c) { c.classList.toggle('active', c.dataset.palette === (ui.palette || 'gold')); }); } catch (eP) { }
+        var v = pack.vinyl || {};
+        TP_VINYL_KEYS.forEach(function (k) { if (v[k] !== undefined) { try { localStorage.setItem('annieplayer.am.vinyl.' + k, String(v[k])); } catch (eV) { } } });
+        try { var AM = window.__annieAMInternal; if (AM && AM.applyVinylStyle) { AM.applyVinylStyle(); if (AM.persistVinylCfg) AM.persistVinylCfg(); } } catch (eVs) { }
+        var al = pack.amLyric || {};
+        Object.keys(TP_LS_MAP).forEach(function (k) { if (al[k] !== undefined) { try { localStorage.setItem(TP_LS_MAP[k], String(al[k])); } catch (eL) { } } });
+        try { if (window.amLyrStyle) window.amLyrStyle(); if (window.amLyrRerender) window.amLyrRerender(); } catch (eAl) { }
+      }
+
+      var tpRow = markItem(el('div', 'set-row'), '外观分享包 导出 导入 外观配方 annietheme 主题分享 配方 theme pack');
+      var tpLab = el('div'); tpLab.appendChild(el('div', '', '外观分享包（.annietheme）'));
+      tpLab.appendChild(el('div', 'set-hint', '把配色方案、强调色、彩胶参数、频谱配色、AM 歌词与桌面歌词 V2 外观打包发给朋友一键复刻。仅含外观参数，不含路径/账号/壁纸图片。'));
+      var tpCtl = el('div', 'set-ctrl'); tpCtl.style.cssText += ';gap:8px;flex-wrap:wrap;align-items:center';
+      var tpName = document.createElement('input'); tpName.type = 'text'; tpName.placeholder = '外观名称'; tpName.maxLength = 40;
+      try { tpName.value = localStorage.getItem('annieplayer.themePackName') || '我的外观'; } catch (eN) { tpName.value = '我的外观'; }
+      tpName.style.cssText = 'width:110px;height:26px;padding:0 8px;border:1px solid var(--am-sep,rgba(255,255,255,.2));border-radius:6px;background:rgba(127,127,127,.08);color:inherit;font-size:12px';
+      tpName.onchange = function () { try { localStorage.setItem('annieplayer.themePackName', tpName.value.trim()); } catch (eN2) { } };
+      var bExp = el('button', 'btn-ghost', '导出外观包'), bImp = el('button', 'btn-ghost', '导入外观包…');
+      var tpStatus = el('span', 'set-val', ''); tpStatus.style.fontSize = '11px';
+      function tpFeedback(msg, ok) {
+        tpStatus.textContent = msg || '';
+        tpStatus.style.color = ok === false ? '#ff6b6b' : (ok === true ? '#3ddc97' : 'inherit');
+        try { if (msg && typeof proToast === 'function') proToast(msg); } catch (eT) { }
+      }
+      bExp.onclick = async function () {
+        if (!window.mine || !window.mine.themePackExport) return tpFeedback('当前环境不支持导出', false);
+        var p = collectLocal();
+        tpFeedback('正在导出…', true);
+        var r = await window.mine.themePackExport({ name: tpName.value, ui: p.ui, vinyl: p.vinyl, amLyric: p.amLyric }).catch(function (e) { return { ok: false, error: String(e) }; });
+        if (!r) return;
+        if (r.canceled) { tpFeedback('', true); return; }
+        if (r.ok) tpFeedback('已导出「' + (r.name || '') + '」', true);
+        else tpFeedback(r.error || '导出失败', false);
+      };
+      bImp.onclick = async function () {
+        if (!window.mine || !window.mine.themePackImport) return tpFeedback('当前环境不支持导入', false);
+        tpFeedback('请选择 .annietheme 文件…', true);
+        var r = await window.mine.themePackImport().catch(function (e) { return { ok: false, error: String(e) }; });
+        if (!r) return;
+        if (r.canceled) { tpFeedback('', true); return; }
+        if (!r.ok) return tpFeedback(r.error || '导入失败', false);
+        try { applyLocalPack(r.pack); } catch (eAp) { return tpFeedback('部分外观应用失败：' + String(eAp && eAp.message || eAp), false); }
+        tpFeedback('已导入「' + (r.name || '') + '」' + (r.appliedV2Keys ? '（含桌面歌词 V2 换肤）' : '') + '；壁纸未随包迁移', true);
+      };
+      tpCtl.appendChild(tpName); tpCtl.appendChild(bExp); tpCtl.appendChild(bImp); tpCtl.appendChild(tpStatus);
+      tpRow.appendChild(tpLab); tpRow.appendChild(tpCtl);
+      s5.appendChild(tpRow);
+    })();
 
     // —— AM 频谱可视化条开关（V3.5.17） ——
     var vizRow = markItem(el('div', 'set-row'), 'am 频谱 可视化 频谱条 spectrum 底部动画');
@@ -1644,7 +1887,7 @@
     // —— 桌面歌词开关（窗口开关，状态跟随 annie-dlyrics-changed） ——
     var dlRow = markItem(el('div', 'set-row'), '桌面歌词 desktop lyrics 悬浮 置顶 逐字');
     var dlLab = el('div'); dlLab.appendChild(el('div', '', '桌面歌词'));
-    dlLab.appendChild(el('div', 'set-hint', '屏幕上方悬浮歌词条，本地逐字歌词有卡拉OK填充；快捷键 Alt+L'));
+    dlLab.appendChild(el('div', 'set-hint', '悬浮透明歌词（V2）：顶部控制条，锁定后鼠标穿透与悬停变淡；快捷键 Alt+L'));
     var dlChk = document.createElement('input'); dlChk.type = 'checkbox';
     dlChk.checked = !!(window.annieDlyricsOn && window.annieDlyricsOn());
     dlChk.onchange = function () { if (window.annieDlyricsToggle) window.annieDlyricsToggle(); };
@@ -1652,84 +1895,250 @@
     dlRow.appendChild(dlLab); dlRow.appendChild(dlChk);
     sLg.appendChild(dlRow);
 
-    // —— 桌面歌词外观（与歌词条 ⚙ 面板同一份 LS 配置，歌词条经 storage 事件实时套用；
-    //    部分机器透明窗不响应悬停/鼠标，这里是兜底入口） ——
-    var DL_LS = 'annieplayer.pro.dlyrics';
-    var DL_DEF = { scale: 1, opacity: 1, locked: false, color: '#ffd23f', nextColor: 'rgba(232,234,240,.65)', align: 'center', single: false, bg: 55 };
-    function dlCfgGet() {
-      var c = {}; try { c = JSON.parse(localStorage.getItem(DL_LS) || '{}') || {}; } catch (e) { }
-      for (var k in DL_DEF) if (c[k] === undefined) c[k] = DL_DEF[k];
-      return c;
-    }
-    function dlCfgSet(k, v) { var c = dlCfgGet(); c[k] = v; try { localStorage.setItem(DL_LS, JSON.stringify(c)); } catch (e) { } }
-    var dlG = section(pgLyrics, '桌面歌词外观');
-    function dlSwatchRow(label, key, colors, kw) {
-      var r = markItem(el('div', 'set-row'), kw);
-      var head = el('div', 'set-row-head');
-      head.appendChild(el('span', 'set-label', label));
-      var sw = el('div'); sw.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
-      var cur = dlCfgGet()[key];
-      colors.forEach(function (c) {
-        var dot = el('i');
-        dot.style.cssText = 'width:18px;height:18px;border-radius:50%;cursor:pointer;background:' + c +
-          ';border:2px solid ' + (c === cur ? '#fff' : 'transparent');
-        dot.onclick = function () {
-          dlCfgSet(key, c);
-          sw.querySelectorAll('i').forEach(function (x) { x.style.borderColor = 'transparent'; });
-          dot.style.borderColor = '#fff';
-        };
-        sw.appendChild(dot);
-      });
-      head.appendChild(sw); r.appendChild(head); dlG.appendChild(r);
-    }
-    dlSwatchRow('当前行颜色', 'color', ['#ffd23f', '#ff5f7e', '#4fc3f7', '#7ee787', '#c792ea', '#ffffff'], '桌面歌词 当前行 颜色 color');
-    dlSwatchRow('未唱/下一行颜色', 'nextColor', ['rgba(232,234,240,.65)', 'rgba(255,255,255,.9)', 'rgba(255,210,63,.6)', 'rgba(138,144,165,.8)'], '桌面歌词 下一行 未唱 颜色 next color');
-    var dlAlRow = markItem(el('div', 'set-row'), '桌面歌词 对齐 左 中 右 align');
-    var dlAlHead = el('div', 'set-row-head');
-    dlAlHead.appendChild(el('span', 'set-label', '对齐'));
-    var dlAlSel = document.createElement('select');
-    [['left', '左对齐'], ['center', '居中'], ['right', '右对齐']].forEach(function (o) {
-      var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; dlAlSel.appendChild(op);
+    // —— 桌面歌词 V2（测试版）：字号 / 模式 / 位置预设 / 锁定 / 置顶 ——
+    var dlV2G = section(pgLyrics, '桌面歌词 V2');
+    if (window.mine.onLyricsV2OpenSettings) window.mine.onLyricsV2OpenSettings(function () {
+      if (window.annieSettings && window.annieSettings.openPage) window.annieSettings.openPage('lyrics');
     });
-    dlAlSel.value = dlCfgGet().align;
-    dlAlSel.onchange = function () { dlCfgSet('align', dlAlSel.value); };
-    dlAlHead.appendChild(dlAlSel); dlAlRow.appendChild(dlAlHead); dlG.appendChild(dlAlRow);
-    var dlSgRow = markItem(el('label', 'set-check'), '桌面歌词 单行模式 只显示当前行 single line');
-    var dlSgChk = document.createElement('input'); dlSgChk.type = 'checkbox';
-    dlSgChk.checked = !!dlCfgGet().single;
-    dlSgChk.onchange = function () { dlCfgSet('single', dlSgChk.checked); };
-    dlSgRow.appendChild(dlSgChk); dlSgRow.appendChild(el('span', '', '单行模式（只显示当前行）'));
-    dlG.appendChild(dlSgRow);
-    // V4.3.13：锁定也在这里——歌词条悬停/点击失灵的机器上，这是解锁的唯一可达入口
-    var dlLkRow = markItem(el('label', 'set-check'), '桌面歌词 锁定 鼠标穿透 lock mouse-through');
-    var dlLkChk = document.createElement('input'); dlLkChk.type = 'checkbox';
-    dlLkChk.checked = !!dlCfgGet().locked;
-    dlLkChk.onchange = function () { dlCfgSet('locked', dlLkChk.checked); };
-    dlLkRow.appendChild(dlLkChk); dlLkRow.appendChild(el('span', '', '锁定桌面歌词（鼠标穿透，点不到歌词条）'));
-    dlG.appendChild(dlLkRow);
-    // 兼容模式：高 DPI（缩放≠100%）下透明窗鼠标事件会整个丢失（Electron/Windows 已知未解 bug）
-    // → 重建为不透明窗口，牺牲圆角透明换 100% 可点可拖；开关后歌词条自动重建
-    var dlCpRow = markItem(el('label', 'set-check'), '桌面歌词 兼容模式 鼠标失灵 点不到 拖不动 透明窗 compat high dpi');
-    var dlCpChk = document.createElement('input'); dlCpChk.type = 'checkbox';
-    if (window.mine.dlyricsGetCompat) window.mine.dlyricsGetCompat().then(function (v) { dlCpChk.checked = !!v; });
-    dlCpChk.onchange = function () { if (window.mine.dlyricsSetCompat) window.mine.dlyricsSetCompat(dlCpChk.checked); };
-    dlCpRow.appendChild(dlCpChk); dlCpRow.appendChild(el('span', '', '兼容模式（歌词条点不到/拖不动时开启：纯色底，牺牲圆角透明）'));
-    dlG.appendChild(dlCpRow);
-    function dlSliderRow(label, key, min, max, step, fmt, kw) {
+    var dlV2 = { state: null };
+    function dlV2Cmd(cmd, payload) { return window.mine.lyricsV2Command ? window.mine.lyricsV2Command(cmd, payload) : Promise.resolve(null); }
+    function dlV2Btn(label, title) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title || '';
+      b.style.cssText = 'min-width:30px;height:24px;padding:0 8px;margin:0 2px;border:1px solid rgba(255,255,255,.22);border-radius:6px;background:rgba(255,255,255,.06);color:inherit;cursor:pointer;font-size:12px';
+      return b;
+    }
+    function dlV2HeadRow(kw, label) {
       var row = markItem(el('div', 'set-row'), kw);
       var head = el('div', 'set-row-head');
+      head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%';
       head.appendChild(el('span', 'set-label', label));
-      var cur = Number(dlCfgGet()[key]); if (!isFinite(cur)) cur = DL_DEF[key];
-      var val = el('span', 'set-val', fmt(cur));
-      head.appendChild(val); row.appendChild(head);
-      var input = document.createElement('input');
-      input.type = 'range'; input.min = min; input.max = max; input.step = step; input.value = cur;
-      input.oninput = function () { var v = Number(input.value); val.textContent = fmt(v); dlCfgSet(key, v); };
-      row.appendChild(input); dlG.appendChild(row);
+      var ctl = el('div'); ctl.style.cssText = 'display:flex;align-items:center;gap:4px';
+      head.appendChild(ctl); row.appendChild(head); dlV2G.appendChild(row);
+      return ctl;
     }
-    dlSliderRow('字号', 'scale', 0.6, 2.2, 0.05, function (v) { return Math.round(v * 100) + '%'; }, '桌面歌词 字号 大小 font size');
-    dlSliderRow('背景深浅', 'bg', 0, 85, 5, function (v) { return Math.round(v) + '%'; }, '桌面歌词 背景 深浅 background');
-    dlSliderRow('窗口不透明度', 'opacity', 0.3, 1, 0.05, function (v) { return Math.round(v * 100) + '%'; }, '桌面歌词 不透明度 opacity');
+    var dlV2Ctl = dlV2HeadRow('桌面歌词 v2 字号 大小 font size A+ A-', '字号');
+    var dlV2Minus = dlV2Btn('A−', '缩小基础字号'); var dlV2Px = el('span', 'set-val', '35 px'); var dlV2Plus = dlV2Btn('A+', '放大基础字号');
+    dlV2Minus.onclick = function () { var cur = (dlV2.state && dlV2.state.settings && dlV2.state.settings.fontSize) || 35; dlV2Cmd('set-font-size', { value: Math.max(16, Math.round((cur - 2) * 10) / 10) }); };
+    dlV2Plus.onclick = function () { var cur = (dlV2.state && dlV2.state.settings && dlV2.state.settings.fontSize) || 35; dlV2Cmd('set-font-size', { value: Math.min(72, Math.round((cur + 2) * 10) / 10) }); };
+    dlV2Ctl.appendChild(dlV2Minus); dlV2Ctl.appendChild(dlV2Px); dlV2Ctl.appendChild(dlV2Plus);
+
+    var dlV2ModeCtl = dlV2HeadRow('桌面歌词 v2 模式 双行 多行 单行 mode', '模式');
+    var dlV2ModeBtns = {};
+    [['classic', '双行'], ['multi', '多行'], ['single', '单行']].forEach(function (m) {
+      var b = dlV2Btn(m[1], '切换为' + m[1] + '模式'); b.dataset.v2mode = m[0];
+      b.onclick = function () { dlV2Cmd('set-mode', { mode: m[0] }); };
+      dlV2ModeBtns[m[0]] = b; dlV2ModeCtl.appendChild(b);
+    });
+
+    var dlV2PosCtl = dlV2HeadRow('桌面歌词 v2 位置预设 底部居中 任务栏上方 position', '位置预设');
+    var dlV2PosBtn = dlV2Btn('底部居中（任务栏上方）', '把桌面歌词移动到当前显示器底部居中、任务栏上方');
+    dlV2PosBtn.onclick = function () { dlV2Cmd('position-bottom-center', {}); };
+    dlV2PosCtl.appendChild(dlV2PosBtn);
+
+    var dlV2PresetCtl = dlV2HeadRow('桌面歌词 v2 预设 样式 配色 preset 主流播放器', '预设样式');
+    var dlV2PresetSel = document.createElement('select');
+    dlV2PresetSel.id = 'dl-v2-preset';
+    dlV2PresetSel.style.cssText = 'min-width:230px;max-width:360px;height:26px;padding:0 6px;border:1px solid rgba(255,255,255,.22);border-radius:6px;background:rgba(16,24,41,.85);color:inherit;font-size:12px';
+    dlV2PresetCtl.appendChild(dlV2PresetSel);
+    var dlV2PresetNote = markItem(el('div', 'set-hint'), '桌面歌词 v2 preset note'); dlV2G.appendChild(dlV2PresetNote);
+    var dlV2PresetsLoaded = false;
+    function dlV2SyncPresetNote() { var op = dlV2PresetSel.options[dlV2PresetSel.selectedIndex]; dlV2PresetNote.textContent = op ? (op.title || '') : ''; }
+    window.mine.lyricsV2GetPresets && window.mine.lyricsV2GetPresets().then(function (res) {
+      if (!res || !res.presets) return;
+      var groups = {};
+      ['官方取色', '官方预设', '风格参考'].forEach(function (tag) {
+        var g = document.createElement('optgroup');
+        g.label = tag + '（' + res.presets.filter(function (p) { return p.group === tag; }).length + '）';
+        groups[tag] = g; dlV2PresetSel.appendChild(g);
+      });
+      res.presets.forEach(function (p) {
+        var o = document.createElement('option'); o.value = p.id; o.textContent = p.name; o.title = p.note || '';
+        (groups[p.group] || groups['风格参考']).appendChild(o);
+      });
+      dlV2PresetSel.value = res.current || 'annie-legacy'; dlV2SyncPresetNote(); dlV2PresetsLoaded = true;
+    }).catch(function () { });
+    dlV2PresetSel.onchange = function () { dlV2Cmd('apply-preset', { id: dlV2PresetSel.value }); dlV2SyncPresetNote(); };
+
+    var dlV2OffCtl = dlV2HeadRow('桌面歌词 v2 歌词偏移 同步 offset 延后 提前 校准', '歌词偏移（按曲记忆）');
+    var dlV2OffMinus = dlV2Btn('−0.5s', '歌词延后 0.5 秒（歌词比声音快时点）');
+    var dlV2OffVal = el('span', 'set-val', '0.0s');
+    var dlV2OffPlus = dlV2Btn('+0.5s', '歌词提前 0.5 秒（歌词比声音慢时点）');
+    var dlV2OffReset = dlV2Btn('↺', '重置本曲偏移');
+    function dlV2OffsetPath() { return (window.state && window.state.currentPath) || ''; }
+    function dlV2RefreshOffset() { dlV2OffVal.textContent = window.annieLyrOff ? window.annieLyrOff.fmt(window.annieLyrOff.get(dlV2OffsetPath())) : '0.0s'; }
+    function dlV2AdjustOffset(delta) {
+      var p = dlV2OffsetPath();
+      if (!window.annieLyrOff || !p) { try { if (typeof proToast === 'function') proToast('未在播放，无法校准'); } catch (e) { } return; }
+      if (delta === 0) window.annieLyrOff.set(p, 0); else window.annieLyrOff.adjust(p, delta);
+      dlV2RefreshOffset();
+    }
+    dlV2OffMinus.onclick = function () { dlV2AdjustOffset(-0.5); };
+    dlV2OffPlus.onclick = function () { dlV2AdjustOffset(0.5); };
+    dlV2OffReset.onclick = function () { dlV2AdjustOffset(0); };
+    dlV2OffCtl.appendChild(dlV2OffMinus); dlV2OffCtl.appendChild(dlV2OffVal); dlV2OffCtl.appendChild(dlV2OffPlus); dlV2OffCtl.appendChild(dlV2OffReset);
+    dlV2RefreshOffset();
+
+    function dlV2CheckRow(kw, label, key) {
+      var row = markItem(el('label', 'set-check'), kw);
+      var chk = document.createElement('input'); chk.type = 'checkbox';
+      chk.onchange = function () { var patch = {}; patch[key] = chk.checked; dlV2Cmd('set-settings', { patch: patch }); };
+      row.appendChild(chk); row.appendChild(el('span', '', label)); dlV2G.appendChild(row);
+      return chk;
+    }
+    var dlV2TrChk = dlV2CheckRow('桌面歌词 v2 译文 翻译 showTranslation', '显示译文行（需要歌词带译文）', 'showTranslation');
+    var dlV2RoChk = dlV2CheckRow('桌面歌词 v2 罗马音 showRomaji', '显示罗马音行（需要歌词带罗马音）', 'showRomaji');
+
+    // ---- v0.1.31: hover / pause opacity (0-100%, persisted immediately through set-settings) ----
+    function dlV2FadeRow(kw, label, key, defaultPct) {
+      var row = markItem(el('div', 'set-row'), kw);
+      var head = el('div', 'set-row-head'); head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%';
+      var left = el('div'); left.appendChild(el('span', 'set-label', label));
+      left.appendChild(el('div', 'set-hint', '默认 ' + defaultPct + '%（0–100%）'));
+      head.appendChild(left);
+      var ctl = el('div'); ctl.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end';
+      var input = document.createElement('input'); input.type = 'range'; input.min = '0'; input.max = '100'; input.step = '1';
+      input.style.cssText = 'width:150px'; input.dataset.v2fade = key;
+      var val = el('span', 'set-val', defaultPct + '%');
+      var reset = dlV2Btn('重置', '恢复默认 ' + defaultPct + '%');
+      input.oninput = function () {
+        var pct = Math.max(0, Math.min(100, Math.round(Number(input.value) || 0)));
+        val.textContent = pct + '%'; var patch = {}; patch[key] = pct / 100;
+        dlV2Cmd('set-settings', { patch: patch });
+      };
+      reset.onclick = function () {
+        input.value = String(defaultPct); val.textContent = defaultPct + '%'; var patch = {}; patch[key] = defaultPct / 100;
+        dlV2Cmd('set-settings', { patch: patch });
+      };
+      ctl.appendChild(input); ctl.appendChild(val); ctl.appendChild(reset); head.appendChild(ctl); row.appendChild(head); dlV2G.appendChild(row);
+      return { input: input, val: val, defPct: defaultPct, key: key };
+    }
+    var dlV2HoverRow = dlV2FadeRow('桌面歌词 v2 悬停透明度 hoverOpacity fade hover', '悬停透明度', 'hoverOpacity', 8);
+    var dlV2PauseRow = dlV2FadeRow('桌面歌词 v2 暂停透明度 pauseOpacity fade pause', '暂停透明度', 'pauseOpacity', 20);
+
+    // ---- 外观自定义（全部走既有 set-settings 接口） ----
+    var dlV2AdvG = section(pgLyrics, '桌面歌词 V2 · 外观自定义');
+    function advRow(kw, label) {
+      var row = markItem(el('div', 'set-row'), kw);
+      var head = el('div', 'set-row-head');
+      head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%';
+      head.appendChild(el('span', 'set-label', label));
+      var ctl = el('div'); ctl.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end';
+      head.appendChild(ctl); row.appendChild(head); dlV2AdvG.appendChild(row); return ctl;
+    }
+    function advPatch(key, value) { var patch = {}; patch[key] = value; dlV2Cmd('set-settings', { patch: patch }); }
+    function advColor(kw, label, key) {
+      var ctl = advRow(kw, label); var input = document.createElement('input'); input.type = 'color';
+      input.style.cssText = 'width:44px;height:24px;border:none;background:none;padding:0;cursor:pointer';
+      var timer = null; input.oninput = function () { clearTimeout(timer); var v = input.value; timer = setTimeout(function () { advPatch(key, v); }, 120); };
+      ctl.appendChild(input); return input;
+    }
+    function advSelect(kw, label, key, options) {
+      var ctl = advRow(kw, label); var sel = document.createElement('select');
+      sel.style.cssText = 'min-width:170px;max-width:320px;height:26px;padding:0 6px;border:1px solid rgba(255,255,255,.22);border-radius:6px;background:rgba(16,24,41,.85);color:inherit;font-size:12px';
+      options.forEach(function (o) { var op = document.createElement('option'); op.value = String(o[0]); op.textContent = o[1]; sel.appendChild(op); });
+      sel.onchange = function () { var raw = sel.value; var v = raw === 'true' ? true : raw === 'false' ? false : (isNaN(Number(raw)) ? raw : Number(raw)); advPatch(key, v); };
+      ctl.appendChild(sel); return sel;
+    }
+    function advCheck(kw, label, key) {
+      var ctl = advRow(kw, label); var chk = document.createElement('input'); chk.type = 'checkbox';
+      chk.onchange = function () { advPatch(key, chk.checked); }; ctl.appendChild(chk); return chk;
+    }
+    function advSlider(kw, label, key, min, max, step, fmt) {
+      var ctl = advRow(kw, label); var val = el('span', 'set-val', '');
+      var input = document.createElement('input'); input.type = 'range'; input.min = min; input.max = max; input.step = step; input.style.cssText = 'width:150px';
+      var f = fmt || function (v) { return String(v); }; var timer = null;
+      input.oninput = function () { var v = Number(input.value); val.textContent = f(v); clearTimeout(timer); timer = setTimeout(function () { advPatch(key, v); }, 150); };
+      ctl.appendChild(input); ctl.appendChild(val); return { input: input, val: val, fmt: f };
+    }
+    var advUnplayed = advColor('桌面歌词 v2 未唱颜色 color unplayed', '未唱颜色', 'unplayed');
+    var advSungStart = advColor('桌面歌词 v2 已唱起点颜色 color sungStart', '已唱·起点', 'sungStart');
+    var advSungMid = advColor('桌面歌词 v2 已唱中间颜色 color sungMid', '已唱·中点', 'sungMid');
+    var advSungEnd = advColor('桌面歌词 v2 已唱终点颜色 color sungEnd', '已唱·终点', 'sungEnd');
+    var advTranslation = advColor('桌面歌词 v2 译文颜色 color translation', '译文颜色', 'translation');
+    var advStroke = advColor('桌面歌词 v2 描边颜色 color stroke', '描边颜色', 'stroke');
+    var advShadow = advColor('桌面歌词 v2 阴影颜色 color shadow', '阴影颜色', 'shadow');
+    var advGlowColor = advColor('桌面歌词 v2 发光颜色 color glowColor', '发光颜色', 'glowColor');
+    var advFont = advSelect('桌面歌词 v2 字体 font family', '字体', 'fontFamily', [
+      ['"Microsoft YaHei UI", "Segoe UI", sans-serif', '微软雅黑 UI'], ['"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif', 'Segoe UI Variable'],
+      ['SimSun, "Songti SC", serif', '宋体'], ['KaiTi, "Kaiti SC", serif', '楷体'], ['"Microsoft JhengHei UI", "Microsoft YaHei UI", sans-serif', '微软正黑体'], ['Georgia, "Times New Roman", serif', 'Georgia']
+    ]);
+    var advGradient = advSelect('桌面歌词 v2 逐字 渐变 gradientMode', '逐字递进', 'gradientMode', [['line', '整行连续渐变'], ['word', '每词内部渐变'], ['solid', '单色已唱']]);
+    var advFontWeight = advSlider('桌面歌词 v2 字重 fontWeight', '字重', 'fontWeight', 300, 900, 100, function (v) { return String(v); });
+    var advFontSize = advSlider('桌面歌词 v2 字号 fontSize', '字号（拖到任意值）', 'fontSize', 16, 72, 1, function (v) { return v + ' px'; });
+    var advGlow = advCheck('桌面歌词 v2 发光 glow', '开启发光（用当前发光颜色）', 'glow');
+    var advUnplayedAlpha = advSlider('桌面歌词 v2 未唱透明度 unplayedAlpha', '未唱透明度', 'unplayedAlpha', 0, 1, 0.05, function (v) { return Math.round(v * 100) + '%'; });
+    var advTransAlpha = advSlider('桌面歌词 v2 译文透明度 translationAlpha', '译文透明度', 'translationAlpha', 0, 1, 0.05, function (v) { return Math.round(v * 100) + '%'; });
+    var advTextAlpha = advSlider('桌面歌词 v2 文字透明度 textAlpha', '整体文字透明度', 'textAlpha', 0.1, 1, 0.05, function (v) { return Math.round(v * 100) + '%'; });
+    var advBgAlpha = advSlider('桌面歌词 v2 底板浓度 backgroundAlpha', '底板浓度', 'backgroundAlpha', 0, 0.85, 0.05, function (v) { return Math.round(v * 100) + '%'; });
+    var advStrokeWidth = advSlider('桌面歌词 v2 描边宽度 strokeWidth', '描边宽度', 'strokeWidth', 0, 4, 0.1, function (v) { return v.toFixed(1) + ' px'; });
+    var advShadowBlur = advSlider('桌面歌词 v2 阴影模糊 shadowBlur', '阴影模糊', 'shadowBlur', 0, 20, 1, function (v) { return v + ' px'; });
+    var advLetterSpacing = advSlider('桌面歌词 v2 字间距 letterSpacing', '字间距', 'letterSpacing', 0, 0.15, 0.005, function (v) { return v.toFixed(3) + ' em'; });
+    var advLineGap = advSlider('桌面歌词 v2 行距 lineGap', '行距', 'lineGap', 0, 24, 1, function (v) { return v + ' px'; });
+    var advFrameCap = advSelect('桌面歌词 v2 帧率 frameCap', '帧率', 'frameCap', [['60', '60 fps'], ['120', '120 fps'], ['0', '跟随显示']]);
+    var advScreenProtection = advCheck('桌面歌词 v2 防截屏 screenProtection', '防截屏（黑屏保护，默认关）', 'screenProtection');
+    var advSwapLang = advCheck('桌面歌词 v2 主副语言交换 swapLanguages', '原文/译文对调（需要译文）', 'swapLanguages');
+    var advInlineSec = advCheck('桌面歌词 v2 同排内联 原文译文同行 inlineSecondary 同行并排', '副语言同排内联（译文/罗马音与原文同一行并排，不再另起一行）', 'inlineSecondary');
+    var advInlineScale = advSlider('桌面歌词 v2 内联副语言字号比例 inlineScale', '内联副语言字号比例', 'inlineScale', 0.4, 1, 0.02, function (v) { return Math.round(v * 100) + '%'; });
+    var advCoverColor = advCheck('桌面歌词 v2 封面取色 coverColor 专辑封面配色 跟随封面', '歌词高亮色跟随封面取色（开启动态配色，关闭用上方已唱颜色）', 'coverColor');
+    var advKeepManualH = advCheck('桌面歌词 v2 保持手动窗口高度 keepManualHeight 拉高窗口不缩回 固定高度', '保持手动拉伸的窗口高度（切换模式或取消勾选后恢复自动贴合）', 'keepManualHeight');
+    var advFullscreenHide = advCheck('桌面歌词 v2 全屏自动隐藏 fullscreenHide', '全屏时自动隐藏歌词（退出全屏恢复）', 'fullscreenHide');
+    var advEmptyMode = advSelect('桌面歌词 v2 无歌词 方案 emptyMode', '无歌词/加载失败时', 'emptyMode', [['A', '方案A：显示提示（失败3秒后隐藏）'], ['B', '方案B：直接隐藏'], ['C', '方案C：一直提示']]);
+    var advShowInstrumental = advCheck('桌面歌词 v2 纯音乐显示 showInstrumental', '纯音乐时显示提示（识别到纯音乐才生效）', 'showInstrumental');
+    var advHideInstrumental = advCheck('桌面歌词 v2 纯音乐隐藏 hideInstrumental', '纯音乐时隐藏歌词窗', 'hideInstrumental');
+    var advInstrCtl = advRow('桌面歌词 v2 纯音乐文案 instrumentalText', '纯音乐提示文字');
+    var advInstrText = document.createElement('input'); advInstrText.type = 'text';
+    advInstrText.style.cssText = 'width:220px;height:26px;padding:0 6px;border:1px solid rgba(255,255,255,.22);border-radius:6px;background:rgba(16,24,41,.85);color:inherit;font-size:12px';
+    var instrTimer = null; advInstrText.oninput = function () { clearTimeout(instrTimer); var v = advInstrText.value; instrTimer = setTimeout(function () { advPatch('instrumentalText', v); }, 250); };
+    advInstrCtl.appendChild(advInstrText);
+    var advResetCtl = advRow('桌面歌词 v2 恢复默认外观 reset-settings', '恢复默认外观');
+    var advResetBtn = dlV2Btn('恢复默认外观', '恢复默认配色/字体/描边/阴影/发光/透明度等，不改字号、窗口与上方开关');
+    advResetBtn.onclick = function () { dlV2Cmd('reset-settings', {}); };
+    advResetCtl.appendChild(advResetBtn);
+    function dlV2RenderAdv(s) {
+      var st = (s && s.settings) || {}; var ae = document.activeElement;
+      [ [advUnplayed,'unplayed'], [advSungStart,'sungStart'], [advSungMid,'sungMid'], [advSungEnd,'sungEnd'], [advTranslation,'translation'], [advStroke,'stroke'], [advShadow,'shadow'], [advGlowColor,'glowColor'] ].forEach(function (p) { if (ae !== p[0] && /^#[0-9a-f]{6}$/i.test(String(st[p[1]] || ''))) p[0].value = st[p[1]]; });
+      if (ae !== advFont && st.fontFamily) advFont.value = st.fontFamily;
+      if (ae !== advGradient && st.gradientMode) advGradient.value = st.gradientMode;
+      if (ae !== advFrameCap && st.frameCap != null) advFrameCap.value = String(st.frameCap);
+      if (ae !== advEmptyMode && st.emptyMode) advEmptyMode.value = st.emptyMode;
+      advGlow.checked = !!st.glow; advScreenProtection.checked = !!st.screenProtection; advSwapLang.checked = !!st.swapLanguages; advInlineSec.checked = !!st.inlineSecondary; advFullscreenHide.checked = st.fullscreenHide !== false; advShowInstrumental.checked = st.showInstrumental !== false; advHideInstrumental.checked = !!st.hideInstrumental; advCoverColor.checked = !!st.coverColor; advKeepManualH.checked = !!st.keepManualHeight;
+      [ [advFontWeight,'fontWeight',600], [advFontSize,'fontSize',36], [advUnplayedAlpha,'unplayedAlpha',0.65], [advTransAlpha,'translationAlpha',0.65], [advTextAlpha,'textAlpha',1], [advBgAlpha,'backgroundAlpha',0], [advStrokeWidth,'strokeWidth',1], [advShadowBlur,'shadowBlur',6], [advLetterSpacing,'letterSpacing',0.02], [advLineGap,'lineGap',8], [advInlineScale,'inlineScale',0.62] ].forEach(function (p) { var v = st[p[1]] != null ? Number(st[p[1]]) : p[2]; if (ae !== p[0].input) { p[0].input.value = v; p[0].val.textContent = p[0].fmt(v); } });
+      if (ae !== advInstrText) advInstrText.value = st.instrumentalText || '♪ 纯音乐，请欣赏';
+    }
+    dlV2RenderAdv({ settings: {} });
+
+    var dlV2LockRow = markItem(el('label', 'set-check'), '桌面歌词 v2 锁定 解锁 鼠标穿透 lock');
+    var dlV2LockChk = document.createElement('input'); dlV2LockChk.type = 'checkbox';
+    dlV2LockChk.onchange = function () { dlV2Cmd('set-lock', { locked: dlV2LockChk.checked }); };
+    dlV2LockRow.appendChild(dlV2LockChk); dlV2LockRow.appendChild(el('span', '', '锁定桌面歌词（鼠标穿透；在此取消勾选即可解锁）')); dlV2G.appendChild(dlV2LockRow);
+
+    var dlV2TopRow = markItem(el('label', 'set-check'), '桌面歌词 v2 置顶 always on top');
+    var dlV2TopChk = document.createElement('input'); dlV2TopChk.type = 'checkbox';
+    dlV2TopChk.onchange = function () { dlV2Cmd('set-always-on-top', { value: dlV2TopChk.checked }); };
+    dlV2TopRow.appendChild(dlV2TopChk); dlV2TopRow.appendChild(el('span', '', '置顶显示')); dlV2G.appendChild(dlV2TopRow);
+
+    var dlV2VerRow = markItem(el('div', 'set-hint'), '桌面歌词 v2 version'); dlV2G.appendChild(dlV2VerRow);
+    function dlV2Render(s) {
+      if (!s) return; dlV2.state = s;
+      var fsz = (s.settings && s.settings.fontSize) || 35; dlV2Px.textContent = fsz + ' px';
+      var mode = s.mode || 'classic';
+      for (var mk in dlV2ModeBtns) { var b = dlV2ModeBtns[mk]; var on = mk === mode; b.style.borderColor = on ? '#ffd23f' : 'rgba(255,255,255,.22)'; b.style.color = on ? '#ffd23f' : 'inherit'; }
+      var th = (s.settings && (s.settings.theme || s.settings.preset)) || 'annie-legacy';
+      if (dlV2PresetsLoaded && document.activeElement !== dlV2PresetSel && dlV2PresetSel.value !== th) { dlV2PresetSel.value = th; dlV2SyncPresetNote(); }
+      dlV2RefreshOffset();
+      dlV2TrChk.checked = !!(s.settings && s.settings.showTranslation); dlV2RoChk.checked = !!(s.settings && s.settings.showRomaji);
+      [dlV2HoverRow, dlV2PauseRow].forEach(function (p) {
+        var raw = s.settings && s.settings[p.key] != null ? Number(s.settings[p.key]) : p.defPct / 100;
+        if (!Number.isFinite(raw)) raw = p.defPct / 100;
+        var pct = Math.round(Math.max(0, Math.min(1, raw)) * 100);
+        if (document.activeElement !== p.input) { p.input.value = String(pct); p.val.textContent = pct + '%'; }
+      });
+      dlV2RenderAdv(s);
+      dlV2LockChk.checked = !!s.locked; dlV2TopChk.checked = !!s.alwaysOnTop;
+      dlV2VerRow.textContent = 'Lyric V2 版本：v' + (s.version || '?') + ' · 当前' + (s.enabled ? '显示' : '隐藏') + ' · 锁定' + (s.locked ? '开' : '关');
+    }
+    if (window.mine.lyricsV2State) window.mine.lyricsV2State().then(dlV2Render).catch(function () { });
+    if (window.mine.onLyricsV2State) window.mine.onLyricsV2State(dlV2Render);
 
     /* ================= V4.4：AM 界面（主题专属设置页） ================= */
     buildWallpaperSection(pgUiAm);
@@ -3190,7 +3599,7 @@
     // —— 诊断信息导出（Pro beat0.0.1：崩溃报障用） ——
     var diagRow = markItem(el('div', 'set-row'), '导出诊断信息 报障 日志 zip 崩溃');
     var diagLab = el('div'); diagLab.appendChild(el('div', '', '导出诊断信息'));
-    diagLab.appendChild(el('div', 'set-hint', '打包设备枚举/引擎日志/最近错误/设置快照为 zip，供报障使用'));
+    diagLab.appendChild(el('div', 'set-hint', '打包设备枚举/引擎日志/更新与取址错误(已脱敏)/快照与隔离摘要为 zip，供报障使用'));
     var diagBtn = el('button', 'btn-ghost', '导出 zip');
     diagBtn.onclick = function () {
       diagBtn.disabled = true;
@@ -3203,6 +3612,84 @@
     function currentThemeSafe() { try { return window.annieTheme ? annieTheme.current : null; } catch (e) { return null; } }
     diagRow.appendChild(diagLab); diagRow.appendChild(diagBtn);
     sFk.appendChild(diagRow);
+
+    /* —— P1-3：本地自动快照与恢复（store-backups 保留最近 5 份；恢复前自动留保护副本，恢复后自动重启） —— */
+    var snapRow = markItem(el('div', 'set-row'), '自动快照 恢复 回滚 备份历史 snapshot restore 历史版本');
+    var snapLab = el('div');
+    snapLab.appendChild(el('div', '', '自动快照与恢复'));
+    snapLab.appendChild(el('div', 'set-hint', '启动/升级及每 24 小时自动备份曲库数据（保留 5 份）；恢复前自动保护当前数据，恢复后自动重启'));
+    var snapWrap = el('div', 'set-ctrl');
+    var snapNowBtn = el('button', 'btn-ghost', '立即备份');
+    var snapListBtn = el('button', 'btn-ghost', '快照列表');
+    snapWrap.appendChild(snapNowBtn); snapWrap.appendChild(snapListBtn);
+    snapRow.appendChild(snapLab); snapRow.appendChild(snapWrap);
+    sFk.appendChild(snapRow);
+    var snapPanel = el('div', 'set-hc-card hidden');
+    sFk.appendChild(snapPanel);
+
+    function snapRenderList(list) {
+      snapPanel.innerHTML = '';
+      snapPanel.appendChild(el('div', 'set-hc-title', '本地自动快照（保留最近 5 份）'));
+      snapPanel.appendChild(el('div', 'set-hc-desc', '恢复会把歌单、收藏、设置等曲库数据回退到所选时间点；恢复前的当前数据会自动另存为 pre-restore 保护副本。'));
+      var box = el('div', 'set-hc-items');
+      box.style.maxHeight = 'none';
+      snapPanel.appendChild(box);
+      var status = el('div', 'set-hc-desc');
+      snapPanel.appendChild(status);
+      if (!list || !list.length) {
+        status.textContent = '暂无自动快照（可在启动/升级时自动生成，也可点击「立即备份」立即拍一张）。';
+        return;
+      }
+      list.forEach(function (s) {
+        var row = el('div', 'set-hc-item');
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0';
+        var left = el('div');
+        left.appendChild(el('div', 'set-hc-name', 'V' + (s.version || '?') + ' · ' + new Date(s.timeMs || s.mtimeMs || 0).toLocaleString()));
+        left.appendChild(el('div', 'set-hc-dir', bkFmtBytes(s.sizeBytes)));
+        var rBtn = el('button', 'btn-ghost', '恢复');
+        rBtn.onclick = function () {
+          var label = 'V' + (s.version || '?') + ' · ' + new Date(s.timeMs || s.mtimeMs || 0).toLocaleString();
+          if (!confirm('确定从该快照恢复曲库数据吗？\n\n快照：' + label + '\n\n恢复前会自动把当前数据另存为 pre-restore 保护副本，恢复完成后安妮将自动重启。')) return;
+          rBtn.disabled = true; rBtn.textContent = '恢复中…';
+          status.textContent = '正在恢复并准备重启…';
+          Promise.resolve(window.mine.snapshotsRestore ? window.mine.snapshotsRestore(s.name) : null).then(function (r) {
+            if (r && r.ok) { status.textContent = '已恢复快照，正在自动重启…'; return; }
+            rBtn.disabled = false; rBtn.textContent = '恢复';
+            status.textContent = '恢复失败：' + ((r && r.reason) || '未知原因');
+          }).catch(function (err) {
+            rBtn.disabled = false; rBtn.textContent = '恢复';
+            status.textContent = '恢复失败：' + (err && err.message || err);
+          });
+        };
+        row.appendChild(left); row.appendChild(rBtn);
+        box.appendChild(row);
+      });
+      status.textContent = '共 ' + list.length + ' 份可恢复快照';
+    }
+    function snapRefresh(expand) {
+      if (expand) snapPanel.classList.remove('hidden');
+      return Promise.resolve(window.mine.snapshotsList ? window.mine.snapshotsList() : null).then(function (r) {
+        if (r && r.ok) snapRenderList(r.snapshots || []);
+        else if (r) { snapPanel.classList.remove('hidden'); snapPanel.innerHTML = ''; snapPanel.appendChild(el('div', 'set-hc-desc', '读取快照失败：' + (r.reason || '未知原因'))); }
+      }).catch(function () { });
+    }
+    snapListBtn.onclick = function () {
+      if (!snapPanel.classList.contains('hidden')) { snapPanel.classList.add('hidden'); return; }
+      snapRefresh(true);
+    };
+    snapNowBtn.onclick = function () {
+      snapNowBtn.disabled = true; snapNowBtn.textContent = '备份中…';
+      Promise.resolve(window.mine.snapshotsBackupNow ? window.mine.snapshotsBackupNow() : null).then(function (r) {
+        if (r && r.ok) { snapRenderList(r.snapshots || []); snapPanel.classList.remove('hidden'); }
+        else {
+          snapPanel.classList.remove('hidden'); snapPanel.innerHTML = '';
+          snapPanel.appendChild(el('div', 'set-hc-desc', '备份未完成：' + ((r && r.reason) || '请确认当前曲库数据可正常读取')));
+        }
+      }).catch(function (e) {
+        snapPanel.classList.remove('hidden'); snapPanel.innerHTML = '';
+        snapPanel.appendChild(el('div', 'set-hc-desc', '备份失败：' + (e && e.message || e)));
+      }).finally(function () { snapNowBtn.disabled = false; snapNowBtn.textContent = '立即备份'; });
+    };
 
     // —— 复制诊断摘要（V3.5.17：轻量报障——不用导 zip，群里直接粘贴） ——
     var sumRow = markItem(el('div', 'set-row'), '复制诊断摘要 系统信息 一键复制 报障');
@@ -4235,7 +4722,7 @@
       for (var k in patch) { if (patch[k] !== undefined) ui[k] = patch[k]; }
       save();
       if ('palette' in patch) applyPalette();
-      if ('accent' in patch) applyAccent();
+      if ('accent' in patch || 'accentCustom' in patch) applyAccent();
       applyVisual();
     },
     hydrate: function (saved) {
@@ -4250,6 +4737,397 @@
       syncControls();
     }
   };
+
+  /* ================= V5.2.3：音质 A/B 对比与 ABX 盲听（本地音源，引擎 play.abSwitch 同流切换） ================= */
+  (function initAbxFeature() {
+    var L = window.abxLogic;
+    if (!L) return;
+    function lsGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { } }
+    function baseName(p) { return String(p || '').split(/[\\/]/).pop() || String(p || ''); }
+    function dirName(p) { var s = String(p || ''); var i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')); return i > 0 ? s.slice(0, i) : ''; }
+    function fmtSec(s) { return (Math.round((Number(s) || 0) * 10) / 10).toFixed(1) + 's'; }
+    function cryptoRng() {
+      try { var a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] / 4294967296; } catch (e) { return Math.random(); }
+    }
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+    var rt = {
+      active: false, pathA: lsGet('annieplayer.abx.pathA'), pathB: lsGet('annieplayer.abx.pathB'),
+      engineSlot: 'A',     // 内部真实播放槽位（只供切换逻辑使用，UI 渲染严禁读取此字段！）
+      displayKind: 'A',    // UI 显示类别：'A' | 'B' | 'X'（盲听中只知道 A/B/X 标签，不知道 X 背后是谁）
+      blindOn: false, busy: false, pendingTarget: null,
+      loopOn: false, loopStart: 30, loopEnd: 45,
+      startSec: 30, fadeMs: 50, bGainDb: 0,
+      abx: L.createAbxState(), timer: 0,
+      notice: '提示：A、B 建议选同一首歌的不同版本（母带/抓轨/编码规格），对比结果更可靠。',
+      noticeKind: ''
+    };
+    var uiRefs = null; // 面板 DOM 引用（未打开面板为 null）
+
+    function nowPos() {
+      if (typeof state === 'undefined') return 0;
+      return L.currentPositionOf({ position: state.position, playing: state.playing, posAt: state._posAt }, performance.now());
+    }
+    function syncBlindMask() {
+      document.documentElement.classList.toggle('abx-blind-active', !!rt.blindOn);
+      if (uiRefs) {
+        [uiRefs.inpA, uiRefs.inpB].forEach(function (inp, idx) {
+          if (!inp) return;
+          if (rt.blindOn) {
+            inp.value = '••••••••（盲听中已隐藏，退出盲听恢复显示）'; inp.disabled = true; inp.classList.add('abx-blind-mask');
+          } else {
+            inp.value = idx === 0 ? rt.pathA : rt.pathB; inp.disabled = false; inp.classList.remove('abx-blind-mask');
+          }
+        });
+      }
+    }
+    function setNotice(text, kind) { rt.notice = text || ''; rt.noticeKind = kind || ''; renderUi(); }
+
+    function ensureGaplessEnabled() {
+      try {
+        var u = window.annieSettings ? window.annieSettings.ui : ui;
+        if (u && u.gapless !== true && !(Number(u.crossfadeSec) > 0)) {
+          if (window.annieSettings) window.annieSettings.update({ gapless: true });
+          else { ui.gapless = true; save(); }
+          window.mine.engine('gapless.set', { on: true }).catch(function () { });
+          return true;
+        }
+      } catch (e) { }
+      return false;
+    }
+
+    function engineAbSwitch(path, offsetSec, fadeSec, loudGain) {
+      return window.mine.engine('play.abSwitch', { path: path, offsetSec: offsetSec, fadeSec: fadeSec, loudGain: loudGain }, 30000)
+        .catch(function (e) { return { ok: false, reason: 'rpc-error', message: String(e && e.message || e) }; });
+    }
+
+    async function startSession() {
+      if (uiRefs && !rt.blindOn) {
+        rt.pathA = String(uiRefs.inpA.value || '').trim();
+        rt.pathB = String(uiRefs.inpB.value || '').trim();
+        var stSec = Number(uiRefs.inStart.value); rt.startSec = Number.isFinite(stSec) && stSec >= 0 ? stSec : 30;
+      }
+      if (!L.isLocalAudioFile(rt.pathA)) { setNotice('请先选择音源 A（本机音频文件，可点「当前播放曲作 A」自动填入）', 'err'); return { ok: false, error: 'bad-pathA' }; }
+      if (!L.isLocalAudioFile(rt.pathB)) { setNotice('请先选择音源 B（点 B 行「选文件…」选择另一版本本地音频）', 'err'); return { ok: false, error: 'bad-pathB' }; }
+      if (typeof state === 'undefined' || typeof playAt !== 'function') { setNotice('播放器尚未就绪，请稍后再试', 'err'); return { ok: false, error: 'not-ready' }; }
+
+      if (rt.active) {
+        lsSet('annieplayer.abx.pathA', rt.pathA); lsSet('annieplayer.abx.pathB', rt.pathB);
+        setNotice(rt.blindOn ? '盲听会话已在进行中' : '对比会话已在进行中，可直接切换试听', 'ok');
+        return { ok: true, already: true };
+      }
+      lsSet('annieplayer.abx.pathA', rt.pathA); lsSet('annieplayer.abx.pathB', rt.pathB);
+      var gapChanged = ensureGaplessEnabled();
+      var reuseLive = !!(state.currentPath === rt.pathA && !state.currentStream && !state.currentCue && state.playing);
+      var startOff = reuseLive ? nowPos() : Math.max(0, rt.startSec || 0);
+      setNotice('正在接入音源 A…', '');
+      renderUi();
+
+      // 第一步：尝试用同流 play.abSwitch 直接切入 A（不重开声卡设备）
+      var r0 = await engineAbSwitch(rt.pathA, startOff, rt.fadeMs / 1000, 1);
+      if (!(r0 && r0.ok)) {
+        // 第二步：回退标准 playAt 正常起播 A（自动建混音流）
+        var qi = state.queue.findIndex(function (t) { return t && t.path === rt.pathA && !t.cue && !t.iso; });
+        if (qi < 0) { state.queue.push({ path: rt.pathA, name: baseName(rt.pathA).replace(/\.[^.]+$/, ''), dir: dirName(rt.pathA) }); qi = state.queue.length - 1; }
+        await playAt(qi, startOff);
+        var t0 = Date.now();
+        while (!state.playing && Date.now() - t0 < 3500) await sleep(80);
+        if (!state.playing) { setNotice('音源 A 起播失败，请检查文件是否存在或格式是否受支持', 'err'); return { ok: false, error: 'playA-failed' }; }
+      }
+      rt.active = true; rt.engineSlot = 'A'; rt.displayKind = 'A'; rt.blindOn = false; rt.abx = L.createAbxState();
+      rt.loopOn = false; if (uiRefs && uiRefs.chkLoop) uiRefs.chkLoop.checked = false;
+      if (!rt.timer) rt.timer = setInterval(tick, 100);
+      syncBlindMask();
+      setNotice('对比会话已开启（A 基准 · ' + baseName(rt.pathA) + '）' + (rt.pathA === rt.pathB ? ' · 提示：A 与 B 是同一文件，可作为盲听流程对照练习' : '') + (gapChanged ? ' · 已自动开启无缝播放以支持同流切换' : ''), 'ok');
+      return { ok: true };
+    }
+
+    async function switchTo(target, opts) {
+      var o = opts || {};
+      if (!rt.active) { setNotice('请先点击「开始对比 / 接入当前 A」开启会话', 'warn'); return { ok: false, error: 'not-active' }; }
+      if (target !== 'A' && target !== 'B') return { ok: false, error: 'bad-target' };
+      if (rt.busy) {
+        if (!o.silentJump) rt.pendingTarget = { target: target, opts: o };
+        return { ok: false, busy: true };
+      }
+      rt.busy = true;
+      try {
+        if (uiRefs && !o.silentJump) {
+          if (uiRefs.inFade) { var fv = Number(uiRefs.inFade.value); rt.fadeMs = Number.isFinite(fv) ? Math.max(30, Math.min(500, fv)) : rt.fadeMs; }
+          if (uiRefs.inComp) { var cv = Number(uiRefs.inComp.value); rt.bGainDb = Number.isFinite(cv) ? Math.max(-12, Math.min(12, cv)) : rt.bGainDb; }
+        }
+        var path = target === 'A' ? rt.pathA : rt.pathB;
+        var pos = Number.isFinite(o.offsetOverride) ? o.offsetOverride : nowPos();
+        var plan = L.planAbSwitch({ path: path, currentPosSec: pos, durationSec: state.duration, fadeSec: rt.fadeMs / 1000, bGainDb: rt.bGainDb, target: target });
+        if (!plan.ok) { if (!o.silentJump) setNotice(plan.error, 'err'); return { ok: false, error: plan.error }; }
+        var r = await engineAbSwitch(plan.path, plan.offsetSec, plan.fadeSec, plan.loudGain);
+        if (r && r.ok) {
+          rt.engineSlot = target;
+          // 关键：盲听标签只在显式指定 displayKind 时更新；同槽循环回跳（silentJump）保持原 displayKind 不变！
+          if (!o.silentJump) rt.displayKind = o.displayKind || target;
+          renderUi();
+          return { ok: true, resampled: !!r.resampled };
+        }
+        if (r && r.reason === 'superseded') return { ok: false, superseded: true };
+        var why = (r && (r.message || r.reason)) || '未知原因';
+        if (!o.silentJump) setNotice('切换未生效（仍在播放原声源，未打断听感）：' + why, 'err');
+        return { ok: false, error: why };
+      } finally {
+        rt.busy = false;
+        if (rt.pendingTarget && rt.active) {
+          var p = rt.pendingTarget; rt.pendingTarget = null;
+          switchTo(p.target, p.opts);
+        }
+      }
+    }
+
+    function tick() {
+      if (!rt.active) return;
+      if (typeof state === 'undefined') return;
+      if (state.currentStream || state.currentPath !== rt.pathA) { stopSession('播放已切换至队列其他曲目，A/B 对比已自动结束'); return; }
+      if (rt.loopOn && !rt.busy && L.shouldLoopJump({ loopOn: true, posSec: nowPos(), loopStart: rt.loopStart, loopEnd: rt.loopEnd })) {
+        switchTo(rt.engineSlot, { offsetOverride: rt.loopStart, silentJump: true }); // 同槽回跳不改 displayKind
+      }
+      if (uiRefs && uiRefs.posVal) uiRefs.posVal.textContent = '当前对齐进度 ' + fmtSec(nowPos());
+    }
+
+    function stopSession(msg) {
+      if (rt.timer) { clearInterval(rt.timer); rt.timer = 0; }
+      rt.active = false; rt.loopOn = false; rt.blindOn = false; rt.pendingTarget = null;
+      syncBlindMask();
+      setNotice(msg || '已结束对比会话（当前声音保持继续播放，不强行切歌；可直接点列表播放其他曲目）', '');
+    }
+
+    async function toggleFromHotkey() {
+      if (!rt.active) { setNotice('A/B 全局热键触发：当前未开始对比会话（请先在设置 → 播放开启对比）', 'warn'); return; }
+      // 盲听中按全局热键：在当前已知的盲听标签之间切换？盲听主用「换 X / 参考 A / 参考 B」。
+      // 非盲听时简单切到另一路；盲听中未在听参考则切到参考 A，在参考 A 则切参考 B。
+      var nextT = rt.engineSlot === 'A' ? 'B' : 'A';
+      if (!rt.blindOn) await switchTo(nextT, { displayKind: nextT });
+    }
+
+    var api = {
+      start: startSession,
+      stop: function () { stopSession(); },
+      toggle: toggleFromHotkey,
+      switchExplicit: function (target) { return switchTo(target, { displayKind: target }); },
+      getState: function () { return { active: rt.active, blindOn: rt.blindOn, loopOn: rt.loopOn, displayKind: rt.displayKind }; }
+    };
+    window.abxSession = api;
+
+    function renderUi() {
+      syncBlindMask();
+      if (!uiRefs) return;
+      var activeLabel = rt.active
+        ? ('会话进行中 · 当前播放：' + (rt.blindOn ? (rt.displayKind === 'X' ? '未知样本 X' : ('参考 ' + rt.displayKind)) : ('音源 ' + rt.displayKind + '（' + baseName(rt.displayKind === 'A' ? rt.pathA : rt.pathB) + '）')))
+        : '会话未开始（正常播放状态）';
+      uiRefs.statusLine.textContent = activeLabel;
+      uiRefs.statusLine.style.color = rt.active ? 'var(--am-accent, #fa2d55)' : 'inherit';
+      uiRefs.btnAB.textContent = rt.active ? (rt.displayKind === 'B' ? '⇄ 切到音源 A' : '⇄ 切到音源 B') : '⇄ 开始对比并切换';
+      uiRefs.btnAB.disabled = rt.blindOn; if (uiRefs.btnOnlyA) { uiRefs.btnOnlyA.disabled = rt.blindOn; uiRefs.btnOnlyB.disabled = rt.blindOn; }
+      if (uiRefs.btnBlind) uiRefs.btnBlind.textContent = rt.blindOn ? '退出 ABX 盲听' : '进入 ABX 盲听';
+      uiRefs.btnStop.style.opacity = rt.active ? '1' : '.55';
+      if (uiRefs.posVal) uiRefs.posVal.textContent = '当前对齐进度 ' + fmtSec(nowPos()) + (rt.active ? '' : '');
+
+      if (uiRefs.blindStatus) {
+        uiRefs.blindStatus.textContent = rt.blindOn
+          ? (rt.displayKind === 'X' ? '正在播放：未知样本 X（标签与路径已隐藏）' : '正在播放：参考 ' + rt.displayKind + '（仅供建立基准，不计分）')
+          : '盲听未开启（点上方「进入 ABX 盲听」开始随机测试）';
+      }
+      var sum = L.abxSummary(rt.abx);
+      if (uiRefs.scoreLine) uiRefs.scoreLine.textContent = '答对 ' + sum.correct + ' / ' + sum.total + (sum.total ? ('（正确率 ' + (Math.round(sum.rate * 1000) / 10) + '%）') : '');
+      if (uiRefs.verdictLine) {
+        uiRefs.verdictLine.textContent = sum.verdict + (sum.total ? '（单边 p = ' + (sum.pValue < 0.0001 ? '<0.0001' : sum.pValue.toFixed(4)) + '）' : '');
+        uiRefs.verdictLine.style.color = sum.significant ? '#3ddc97' : 'inherit';
+      }
+      if (uiRefs.noticeLine) {
+        uiRefs.noticeLine.textContent = rt.notice;
+        uiRefs.noticeLine.style.color = rt.noticeKind === 'err' ? '#ff6b6b' : (rt.noticeKind === 'ok' ? '#3ddc97' : (rt.noticeKind === 'warn' ? '#ffb84d' : 'inherit'));
+      }
+      if (uiRefs.inBComp) uiRefs.inBComp.disabled = false;
+      if (uiRefs.btnVoteA) { uiRefs.btnVoteA.disabled = !rt.blindOn; uiRefs.btnVoteB.disabled = !rt.blindOn; }
+    }
+
+    function mkNumInput(val, width, min, max, step) {
+      var i = document.createElement('input'); i.type = 'number'; i.value = String(val);
+      i.min = String(min); i.max = String(max); i.step = String(step || 1);
+      i.style.cssText = 'width:' + (width || 70) + 'px;height:26px;padding:0 6px;border:1px solid rgba(128,128,128,.35);border-radius:6px;background:rgba(128,128,128,.08);color:inherit;font-size:12px';
+      return i;
+    }
+
+    function buildAbxSection() {
+      var pg = pageEls.playback; if (!pg || pg.dataset.abxBuilt === '1') return;
+      pg.dataset.abxBuilt = '1';
+      var sec = section(pg, '音质 A/B 对比与 ABX 盲听（本地音源）');
+      sec.appendChild(el('div', 'set-hint', '用于对比同一首歌的不同版本（母带/抓轨/位深采样率规格）。切换在引擎混音流内同进度短淡化完成，不重开声卡输出设备；与全局快捷键「A/B 对比：切到另一路」配合可闭眼盲切。需 PCM 输出（开启无缝播放，默认已开）。'));
+
+      // A / B 文件行
+      function fileRow(labelText, which) {
+        var row = markItem(el('div', 'set-row'), 'AB 盲听 对比 音源 ' + which + ' ' + labelText);
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap';
+        var lab = el('div'); lab.style.cssText = 'flex:0 0 92px;font-weight:600'; lab.textContent = labelText;
+        var inp = document.createElement('input'); inp.type = 'text'; inp.placeholder = which === 'A' ? '选择或粘贴本地文件路径 A' : '选择或粘贴本地文件路径 B（另一版本）';
+        inp.style.cssText = 'flex:1 1 260px;min-width:200px;height:28px;padding:0 8px;border:1px solid rgba(128,128,128,.35);border-radius:6px;background:rgba(128,128,128,.08);color:inherit;font-size:12px';
+        inp.onchange = function () { if (rt.blindOn) return; if (which === 'A') rt.pathA = inp.value.trim(); else rt.pathB = inp.value.trim(); };
+        var btnPick = el('button', 'btn-ghost', '选文件…');
+        btnPick.onclick = async function () {
+          if (rt.blindOn) return;
+          if (!window.mine.abxPickAudio) return;
+          var r = await window.mine.abxPickAudio().catch(function () { return null; });
+          if (r && r.ok && r.path) { inp.value = r.path; if (which === 'A') rt.pathA = r.path; else rt.pathB = r.path; setNotice((which === 'A' ? '已设置 A：' : '已设置 B：') + baseName(r.path), ''); }
+        };
+        var btnCur = null;
+        if (which === 'A') {
+          btnCur = el('button', 'btn-ghost', '当前播放曲作 A');
+          btnCur.onclick = function () {
+            if (rt.blindOn) return;
+            if (typeof state !== 'undefined' && state.currentPath && !state.currentStream) {
+              rt.pathA = state.currentPath; inp.value = rt.pathA;
+              // 若 B 还空着，顺便用所在目录提示用户去选另一版
+              setNotice('已将当前本地播放曲设为 A：' + baseName(rt.pathA), 'ok');
+            } else setNotice('当前没有本地文件正在播放（流媒体不能作为 A/B 本地对比音源）', 'warn');
+          };
+        }
+        var ctl = el('div'); ctl.style.cssText = 'display:flex;align-items:center;gap:6px;flex:1 1 320px;flex-wrap:wrap';
+        ctl.appendChild(inp); if (btnCur) ctl.appendChild(btnCur); ctl.appendChild(btnPick);
+        row.appendChild(lab); row.appendChild(ctl); sec.appendChild(row);
+        return inp;
+      }
+      var inpA = fileRow('基准音源 A', 'A');
+      var inpB = fileRow('对比音源 B', 'B');
+
+      // 参数行
+      var pRow = markItem(el('div', 'set-row'), 'AB 盲听 参数 淡化 起点 响度补偿');
+      pRow.style.cssText = 'display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:8px 0';
+      function param(label, inputEl, title) { var w = el('span'); w.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:12px'; w.title = title || ''; w.appendChild(el('span', '', label)); w.appendChild(inputEl); return w; }
+      var inStart = mkNumInput(rt.startSec, 64, 0, 36000, 1), inFade = mkNumInput(rt.fadeMs, 64, 30, 500, 10), inComp = mkNumInput(rt.bGainDb, 64, -12, 12, 0.5);
+      inStart.onchange = function () { var v = Number(inStart.value); rt.startSec = Number.isFinite(v) && v >= 0 ? v : 30; };
+      inFade.onchange = function () { var v = Number(inFade.value); rt.fadeMs = Number.isFinite(v) ? Math.max(30, Math.min(500, v)) : 50; inFade.value = String(rt.fadeMs); };
+      inComp.onchange = function () { var v = Number(inComp.value); rt.bGainDb = Number.isFinite(v) ? Math.max(-12, Math.min(12, v)) : 0; inComp.value = String(rt.bGainDb); };
+      pRow.appendChild(param('起播秒数', inStart, '未播放 A 时起播 A 的位置（正在播 A 时直接从当前进度接入）'));
+      pRow.appendChild(param('切换淡化(ms)', inFade, '30–80ms 适合盲听（引擎最低 30ms 防咔哒）'));
+      pRow.appendChild(param('B 补偿 dB', inComp, 'B 相对 A 的增益补偿（-12~+12dB），用于消除「更响即更好听」偏见'));
+      sec.appendChild(pRow);
+
+      // 主控制行
+      var mRow = el('div'); mRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0';
+      var btnStart = el('button', 'btn-ghost', '开始对比 / 接入当前 A'), btnAB = el('button', 'btn-ghost', '⇄ 开始对比并切换'),
+          btnOnlyA = el('button', 'btn-ghost', '只听 A'), btnOnlyB = el('button', 'btn-ghost', '只听 B'), btnStop = el('button', 'btn-ghost', '结束对比');
+      btnStart.style.cssText = 'border-color:var(--am-accent,#fa2d55);color:var(--am-accent,#fa2d55);font-weight:600';
+      btnAB.style.cssText = 'font-weight:700;padding-left:16px;padding-right:16px';
+      btnStart.onclick = function () { startSession(); };
+      btnAB.onclick = async function () {
+        if (!rt.active) { var s = await startSession(); if (!s.ok) return; }
+        var nextT = rt.engineSlot === 'A' ? 'B' : 'A';
+        var r = await switchTo(nextT, { displayKind: nextT });
+        if (r && r.resampled) setNotice('已切到音源 ' + nextT + '（与当前混音采样率不同，已对齐重采样）', 'warn');
+      };
+      btnOnlyA.onclick = async function () { if (!rt.active) { var s = await startSession(); if (!s.ok) return; } switchTo('A', { displayKind: 'A' }); };
+      btnOnlyB.onclick = async function () { if (!rt.active) { var s = await startSession(); if (!s.ok) return; } switchTo('B', { displayKind: 'B' }); };
+      btnStop.onclick = function () { stopSession(); };
+      var statusLine = el('div'); statusLine.style.cssText = 'width:100%;font-weight:700;font-size:13px;margin-top:2px';
+      var posVal = el('div', 'set-hint', '当前对齐进度 0.0s'); posVal.style.marginTop = '0';
+      mRow.appendChild(btnStart); mRow.appendChild(btnAB); mRow.appendChild(btnOnlyA); mRow.appendChild(btnOnlyB); mRow.appendChild(btnStop);
+      sec.appendChild(mRow); sec.appendChild(statusLine); sec.appendChild(posVal);
+
+      // 片段循环行
+      var lRow = markItem(el('div', 'set-row'), 'AB 盲听 片段循环 loop 片段');
+      lRow.style.cssText = 'display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0';
+      var chkLoop = document.createElement('input'); chkLoop.type = 'checkbox';
+      var inLs = mkNumInput(rt.loopStart, 64, 0, 36000, 0.5), inLe = mkNumInput(rt.loopEnd, 64, 0, 36000, 0.5);
+      var labLoop = el('label'); labLoop.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer';
+      labLoop.appendChild(chkLoop); labLoop.appendChild(el('span', '', '循环片段（秒）'));
+      var btnUseCur = el('button', 'btn-ghost', '取当前进度作起点');
+      btnUseCur.onclick = function () { var p = Math.round(nowPos() * 10) / 10; inLs.value = String(p); inLe.value = String(Math.round((p + 12) * 10) / 10); applyLoopFromUi(true); };
+      function applyLoopFromUi(silent) {
+        var nr = L.normalizeLoopRange(inLs.value, inLe.value, typeof state !== 'undefined' ? state.duration : 0);
+        if (!nr.ok) { if (!silent) setNotice(nr.error, 'err'); rt.loopOn = false; chkLoop.checked = false; renderUi(); return false; }
+        rt.loopStart = nr.loopStart; rt.loopEnd = nr.loopEnd; inLs.value = String(nr.loopStart); inLe.value = String(nr.loopEnd);
+        return true;
+      }
+      chkLoop.onchange = function () {
+        if (chkLoop.checked) { if (!applyLoopFromUi(false)) return; if (!rt.active) setNotice('片段循环已就绪，请先开始对比会话', 'warn'); else setNotice('片段循环已开启：' + rt.loopStart + 's – ' + rt.loopEnd + 's', 'ok'); }
+        else setNotice('片段循环已关闭', '');
+        rt.loopOn = chkLoop.checked; renderUi();
+      };
+      inLs.onchange = inLe.onchange = function () { if (chkLoop.checked) { if (applyLoopFromUi(false)) { rt.loopOn = true; setNotice('循环片段已更新：' + rt.loopStart + 's – ' + rt.loopEnd + 's', 'ok'); } } };
+      lRow.appendChild(labLoop); lRow.appendChild(param('起', inLs)); lRow.appendChild(param('止', inLe)); lRow.appendChild(btnUseCur);
+      sec.appendChild(lRow);
+
+      // ABX 盲听区
+      var bBox = el('div'); bBox.style.cssText = 'margin-top:10px;padding:12px;border:1px solid rgba(128,128,128,.22);border-radius:10px;background:rgba(128,128,128,.04)';
+      bBox.appendChild(el('div', null, 'ABX 盲听测试（隐藏身份防心理暗示）')).style.cssText = 'font-weight:700;margin-bottom:6px';
+      bBox.appendChild(el('div', 'set-hint', '流程：先点「参考 A / 参考 B」建立听感基准 → 点「换一个新 X」随机抽取未知样本 → 对比 A/B 与 X 后投票「X 是 A / B」。盲听期间顶栏格式胶囊与 A/B 文件名自动模糊隐藏，退出盲听才恢复（防止文件名/编码信息剧透）。')).style.cssText = 'font-size:11px;line-height:1.6';
+      var bBtns1 = el('div'); bBtns1.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px';
+      var btnBlind = el('button', 'btn-ghost', '进入 ABX 盲听'), btnRefA = el('button', 'btn-ghost', '▶ 参考 A'), btnRefB = el('button', 'btn-ghost', '▶ 参考 B'),
+          btnNewX = el('button', 'btn-ghost', '🎲 换一个新 X / 下一题'), btnHearX = el('button', 'btn-ghost', '▶ 试听当前 X');
+      btnBlind.style.cssText = 'font-weight:700';
+      btnBlind.onclick = async function () {
+        if (rt.blindOn) { rt.blindOn = false; rt.displayKind = rt.engineSlot; syncBlindMask(); setNotice('已退出盲听（对比会话仍保持，文件名与胶囊已恢复显示）', ''); btnBlind.textContent = '进入 ABX 盲听'; return; }
+        if (!rt.active) { var s = await startSession(); if (!s.ok) return; }
+        rt.blindOn = true; rt.abx = L.createAbxState();
+        btnBlind.textContent = '退出 ABX 盲听';
+        syncBlindMask();
+        setNotice('已进入盲听：建议先点「参考 A / 参考 B」熟悉声音，再点「换一个新 X」开始答题', 'ok');
+        // 先播参考 A 让用户立即听到基准，同时 UI 只显示「参考 A」
+        switchTo('A', { displayKind: 'A' });
+      };
+      btnRefA.onclick = function () { if (!rt.blindOn) return setNotice('请先点「进入 ABX 盲听」', 'warn'); switchTo('A', { displayKind: 'A' }); };
+      btnRefB.onclick = function () { if (!rt.blindOn) return setNotice('请先点「进入 ABX 盲听」', 'warn'); switchTo('B', { displayKind: 'B' }); };
+      btnNewX.onclick = async function () {
+        if (!rt.blindOn) return setNotice('请先点「进入 ABX 盲听」再抽题', 'warn');
+        var skipped = rt.abx.currentX && !rt.abx.lastAnswer;
+        rt.abx = L.nextAbxTrial(rt.abx, cryptoRng);
+        setNotice(skipped ? '已换一个新 X（上一题未投票自动跳过不计分）' : '已抽取新题 X，可对比参考 A/B 后投票', '');
+        await switchTo(rt.abx.currentX, { displayKind: 'X' });
+      };
+      btnHearX.onclick = async function () {
+        if (!rt.blindOn) return setNotice('请先点「进入 ABX 盲听」', 'warn');
+        if (!rt.abx.currentX) rt.abx = L.nextAbxTrial(rt.abx, cryptoRng);
+        await switchTo(rt.abx.currentX, { displayKind: 'X' });
+      };
+      bBtns1.appendChild(btnBlind); bBtns1.appendChild(btnRefA); bBtns1.appendChild(btnRefB); bBtns1.appendChild(btnNewX); bBtns1.appendChild(btnHearX);
+      var blindStatus = el('div'); blindStatus.style.cssText = 'font-weight:600;font-size:13px;margin-top:8px';
+
+      var voteRow = el('div'); voteRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px';
+      var btnVoteA = el('button', 'btn-ghost', '投票：X 是 A'), btnVoteB = el('button', 'btn-ghost', '投票：X 是 B'),
+          btnResetStat = el('button', 'btn-ghost', '清空统计重测');
+      function doVote(p) {
+        if (!rt.blindOn) return;
+        var v = L.voteAbx(rt.abx, p);
+        if (!v.ok) { setNotice(v.error, 'warn'); return; }
+        rt.abx = v.state;
+        var la = rt.abx.lastAnswer;
+        setNotice('第 ' + rt.abx.total + ' 题：' + (la.correct ? '✔ 答对！' : '✘ 答错') + '，本轮 X 实际是「' + la.xWas + '」。可点「换一个新 X」继续下一题。', la.correct ? 'ok' : 'warn');
+      }
+      btnVoteA.onclick = function () { doVote('A'); };
+      btnVoteB.onclick = function () { doVote('B'); };
+      btnResetStat.onclick = function () { rt.abx = L.createAbxState(); setNotice('盲听统计已清零，当前 X 也已重置（点「换一个新 X」重新抽题）', ''); };
+      voteRow.appendChild(btnVoteA); voteRow.appendChild(btnVoteB); voteRow.appendChild(btnResetStat);
+
+      var scoreLine = el('div', 'abx-score-line'); scoreLine.style.cssText = 'font-weight:700;margin-top:8px;font-size:13px';
+      var verdictLine = el('div', 'set-hint abx-verdict-line'); verdictLine.style.cssText = 'margin-top:4px;line-height:1.5';
+      bBox.appendChild(bBtns1); bBox.appendChild(blindStatus); bBox.appendChild(voteRow); bBox.appendChild(scoreLine); bBox.appendChild(verdictLine);
+      sec.appendChild(bBox);
+
+      var noticeLine = el('div', 'set-hint abx-notice-line'); noticeLine.style.cssText = 'margin-top:8px;line-height:1.5';
+      sec.appendChild(noticeLine);
+
+      uiRefs = {
+        inpA: inpA, inpB: inpB, inStart: inStart, inFade: inFade, inComp: inComp, inBComp: inComp,
+        statusLine: statusLine, posVal: posVal, btnAB: btnAB, btnOnlyA: btnOnlyA, btnOnlyB: btnOnlyB, btnStop: btnStop,
+        chkLoop: chkLoop, blindStatus: blindStatus, btnVoteA: btnVoteA, btnVoteB: btnVoteB,
+        scoreLine: scoreLine, verdictLine: verdictLine, noticeLine: noticeLine, btnBlind: btnBlind
+      };
+      btnBlind.textContent = rt.blindOn ? '退出 ABX 盲听' : '进入 ABX 盲听';
+      renderUi();
+      onOpenHooks.push(function () { renderUi(); });
+    }
+
+    onOpenHooks.push(function () { buildAbxSection(); renderUi(); });
+    buildAbxSection();
+  })();
 
   document.getElementById('btn-settings').onclick = function () { togglePanel(); };
   // 快捷键：Ctrl+, 开关设置中心；Esc 关闭

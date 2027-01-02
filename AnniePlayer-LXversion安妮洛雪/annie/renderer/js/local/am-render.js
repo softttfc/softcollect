@@ -478,11 +478,29 @@ function amModeSvg(id) {
       var item = q.splice(from, 1)[0];
       q.splice(to, 0, item);
       remapQueueIndex();
+      /* V5.2.1：拖拽重排后保住滚动位置（重建面板会把列表滚回顶部）——
+         按「移出 from 再插入 to」换算视口首行的新行号 */
+      try {
+        qKeepCapture(box, null, 0);
+        var rec = qKeepMap.get(box);
+        if (rec) {
+          var i0 = rec.idx;
+          if (i0 === from) i0 = to;
+          else {
+            i0 -= (from < i0) ? 1 : 0;
+            if (i0 >= to) i0 += 1;
+          }
+          rec.idx = i0; rec.at = null; rec.n = 0;
+        }
+      } catch (e1) { }
       renderQueuePanel(box);
     }
     function removeQueueRow(idx) {
       var q = state.queue;
       if (idx < 0 || idx >= q.length) return;
+      /* V5.2.1：移除后保持当前位置（原来重建面板直接跳回顶部）：
+         记下视口首行；被移除的行在它上方（或就是它）→ 行号 -1，偏移不变 */
+      try { qKeepCapture(box, idx, -1); } catch (e1) { }
       q.splice(idx, 1);
       if (idx === state.index) {
         // 移除正在播放的行：直接切到顺位下一首
@@ -1761,6 +1779,8 @@ function amModeSvg(id) {
       paintVinylTexture();
     }
   }
+  AM.applyVinylStyle = applyVinylStyle; // 外观分享包导入后即时重刷彩胶外观
+  AM.persistVinylCfg = persistVinylCfg;
   function buildVinylSetPop() {
     var pop = el('div', 'am-pop am-lyrset-pop');
     pop.appendChild(el('div', 'am-pop-h', '彩胶外观'));
@@ -2325,11 +2345,24 @@ function amModeSvg(id) {
           var _ex = true;
           try { var _ev = localStorage.getItem('annieplayer.exclusive'); if (_ev !== null) _ex = _ev === '1'; } catch (e0) { }
           var _go = function () {
-            try { window.mine.engine('volume.set', { gain: 0 }).catch(function () { }); } catch (e10) { }
+            var _vol = function (g) {
+              try { var r = window.mine.engine('volume.set', { gain: g }); return (r && r.catch) ? r.catch(function () { }) : Promise.resolve(); } catch (e10) { return Promise.resolve(); }
+            };
+            if (meta.kind === 'local') {
+              /* V5.2.1：静默恢复不再用固定定时器 pause。旧实现：volume.set(0) 未等待 → play → 80ms/600ms 各发一次 pause
+                 → 900ms 恢复音量。起播较慢（探测/开设备/预缓冲）时，两次 pause 落在引擎 _playing 还是 false 的时候
+                 （Pause 空转），900ms 音量恢复时歌其实正在播 → 偶发漏出约一秒声音。
+                 现在严格串行：增益 0 → 等 play RPC 返回（引擎已在播，仍静音）→ pause → 暂停完成后再恢复音量。 */
+              _vol(0).then(function () { return doRestore(meta, pos); }).then(function () {
+                return window.mine.engine('pause').catch(function () { });
+              }).then(function () { return _vol(_vg); }).catch(function () { _vol(_vg); });
+              return;
+            }
+            _vol(0);
             doRestore(meta, pos);
             setTimeout(function () { try { window.mine.engine('pause').catch(function () { }); } catch (e8) { } }, 80);
             setTimeout(function () { try { window.mine.engine('pause').catch(function () { }); } catch (e9) { } }, 600);
-            setTimeout(function () { try { window.mine.engine('volume.set', { gain: _vg }).catch(function () { }); } catch (e11) { } }, 900);
+            setTimeout(function () { _vol(_vg); }, 900);
           };
           if (_ex === false) {
             var _kind = state.backendKind || 'wasapi';
@@ -2421,7 +2454,7 @@ function amModeSvg(id) {
       state.queue = tracks;
       state.queueCtx = 'list'; // 手动恢复的队列不视为全库（全文件顺序模式不越权接管）
       _resumePause = !meta.playing;
-      playAt(idx, pos);
+      var _playP = playAt(idx, pos);
       /* V4.4.9：未入库的播放列表曲目没有标签缓存 → 顶栏标题会退化成文件路径、
          队列行只剩编号。恢复后异步补标签，到达后重刷顶栏与队列 */
       try {
@@ -2439,6 +2472,7 @@ function amModeSvg(id) {
           })();
         }
       } catch (eM) { }
+      return _playP;
     } else if (meta.kind === 'stream' && Array.isArray(meta.songs) && meta.songs[meta.idx]) {
       S.stQuality = meta.quality || S.stQuality;
       S._playList = meta.songs; // 纯快照队列，不污染搜索视图 stResults
@@ -2885,7 +2919,9 @@ function amModeSvg(id) {
   }
   /* V4.4.7（PR#6）：只记住最后一次引擎实测格式。引擎的 format 事件是「格式变化才发」，
      同格式切歌不会补发；在线的「音源·音质」是临时文案，不能进入此缓存污染本地徽标。 */
-  var _fmtClearT = 0, _lastFmt = '';
+  var _fmtClearT = 0, _lastFmt = '', _badgeRetryT = 0;
+  /* V5.2：供 playAt 切歌时取回上一次引擎实测格式（引擎 format 事件是边沿触发，同格式不补发） */
+  AM.lastFmt = function () { return _lastFmt; };
   function refreshBadge() {
     clearTimeout(_fmtClearT);
     if (!R.npBadge) return;
@@ -2900,7 +2936,9 @@ function amModeSvg(id) {
     var _txt = _tightBadge ? String(S.fmt || '').split('·')[0].trim() : S.fmt;
     if (R.npBadge.textContent !== _txt) {
       var _b = R.npBadge;
-      if (window.__amBadgeAnim) return;   /* 动画进行中，避免拖拽/观测器反复重启 */
+      /* V5.2.1：动画进行中不能直接 return——切歌时新曲的 format 事件若正好落在这里会被丢掉，
+         之后没有谁再来刷新 → 胶囊一直停在上一首的格式。改为稍后重试。 */
+      if (window.__amBadgeAnim) { clearTimeout(_badgeRetryT); _badgeRetryT = setTimeout(function () { refreshBadge(); }, 70); return; }
       var _shrink = _txt.length < _b.textContent.length;
       if (window.__amNoBlur) {
         /* 拖动路径：先动宽度（文字暂不换，靠 ellipsis 逐字裁），收完再落文案；无模糊 */

@@ -260,7 +260,7 @@ html.wp-on #am-root.am-bgout::before { opacity: .55; }       /* 切歌 dip-fade 
 .am-view-search {
   flex: none; width: 200px; border: 1px solid var(--am-sep); outline: none;
   background: var(--am-glass-2); color: var(--am-text);
-  border-radius: 8px; padding: 5px 10px; font: 12px var(--am-font);
+  border-radius: 8px; padding: 8px 10px; font: 12px var(--am-font);
   margin-bottom: 16px; transition: border-color .15s;
 }
 .am-view-search:focus { border-color: var(--am-accent); }
@@ -1616,6 +1616,16 @@ html[data-motion="off"] #am-root::before {
 #am-root .am-view-search { flex: 1 1 200px; width: 200px; max-width: 200px; min-width: 72px; }
 #am-root .am-view-head .am-sort-sel, #am-root .am-view-head .am-sort-dd { flex: 0 0 auto; }
 #am-root .am-view-head .am-view-h { flex: 0 0 auto; }
+/* V5.2：资料库各视图标题（歌曲/专辑/艺术家/喜爱歌曲/详情页）与右侧搜索框、排序胶囊垂直居中——
+   标题字号 26px 比 34px 的框高，原来按基线对齐（基线贴框内文字基线），标题整块偏上；
+   改为标题行盒中线对齐框中线（字号上伸/下伸等差，字的中线因此落在框的中线上） */
+#am-root .am-view-head { align-items: center; }
+/* 让标题与搜索框/排序胶囊/返回按钮的底边距一致，居中时盒子中线才真正重合 */
+#am-root .am-view-head .am-view-h { margin-top: 0; position: relative; top: -1px; }
+#am-root .am-view-head .am-sort-dd,
+#am-root .am-view-head > .am-btn { margin-bottom: 16px; }
+/* V5.2：资料库视图头部右侧「播放」按钮（靠右，与搜索框/排序胶囊同高） */
+#am-root .am-view-head .am-view-play { margin-left: auto; flex: 0 0 auto; }
 /* 内容区上边距与左边距一致（左=28 内边距 + 8 滚动条槽 = 36），封面不再贴上边 */
 /* 视觉对齐：左侧看起来是 28（8px 滚动条槽与内容同底色），所以上边也用 28 */
 #am-root .am-content { padding-top: 28px; }

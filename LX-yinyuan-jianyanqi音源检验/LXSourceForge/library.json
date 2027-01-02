@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "libraryVersion": "2026.12.28.2",
+ "libraryVersion": "2027.01.02.1",
  "updateUrl": "https://raw.githubusercontent.com/pojianhuaidao/LX-yinyuan-jianyanqi/main/LXSourceForge/library.json|https://cdn.jsdelivr.net/gh/pojianhuaidao/LX-yinyuan-jianyanqi@main/LXSourceForge/library.json",
  "selfUpdate": {
   "manifestUrl": "https://raw.githubusercontent.com/pojianhuaidao/LX-yinyuan-jianyanqi/main/LXSourceForge/manifest.json|https://cdn.jsdelivr.net/gh/pojianhuaidao/LX-yinyuan-jianyanqi@main/LXSourceForge/manifest.json"
@@ -107,6 +107,26 @@
     "kw",
     "kg",
     "mg"
+   ]
+  },
+  {
+   "id": "merged",
+   "name": "聚合音源（A系+墨澜 合并版）",
+   "version": "1.8.0-lite",
+   "file": "merged-source-latest.js",
+   "manifest": "merged-source.json",
+   "tier": "core",
+   "status": "alive",
+   "note": "v1.8.0 起 8 平台合并（含汽水/JOOX），无损档门禁覆盖 kg/kw，全通道去更新",
+   "platforms": [
+    "wy",
+    "tx",
+    "kw",
+    "kg",
+    "mg",
+    "qs",
+    "joox",
+    "local"
    ]
   }
  ],
